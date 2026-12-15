@@ -1,15 +1,19 @@
 import cors from 'cors'
 import express from 'express'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { MealStatus, Prisma, ShoppingSection } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from './prisma.js'
 import { ensureWeek, weekInclude, weekLabel } from './week.js'
 import { serializeMealEntry, serializeRecipe, serializeShoppingItem } from './serializers.js'
+import { plannerRouter } from './planner.js'
 
 const app = express()
 
-app.use(cors())
-app.use(express.json())
+if (process.env.NODE_ENV !== 'production') app.use(cors())
+app.use(express.json({ limit: '512kb' }))
+app.use('/api/planner', plannerRouter)
 
 function normalizeUniqueList(values: string[]) {
   return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)))
@@ -618,9 +622,26 @@ app.post('/api/recipes/:recipeId/archive', async (req, res, next) => {
   }
 })
 
+app.use('/api', (_req, res) => { res.status(404).json({ message: 'Ressource introuvable.' }) })
+const publicDirectory = resolve(process.env.PUBLIC_DIRECTORY || 'public')
+if (existsSync(resolve(publicDirectory, 'index.html'))) {
+  app.use(express.static(publicDirectory, { maxAge: '1h', setHeaders(res, path) {
+    if (path.endsWith('/index.html') || path.endsWith('/sw.js')) res.setHeader('Cache-Control', 'no-cache')
+  } }))
+}
+
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (error instanceof z.ZodError) {
     res.status(400).json({ message: 'Donnees invalides.', issues: error.issues })
+    return
+  }
+
+  if (error instanceof SyntaxError || (typeof error === 'object' && error && 'status' in error && error.status === 413)) {
+    res.status(error instanceof SyntaxError ? 400 : 413).json({ message: 'Requête invalide ou trop volumineuse.' })
+    return
+  }
+  if (error instanceof Error && 'status' in error && error.status === 409) {
+    res.status(409).json({ message: error.message })
     return
   }
 

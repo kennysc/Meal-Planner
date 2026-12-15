@@ -11,6 +11,7 @@ const dayLabels: Record<DayOfWeek, string> = {
 }
 
 const mealLabels: Record<MealType, string> = {
+  BREAKFAST: 'Déjeuner',
   DINNER: 'Dîner',
   SUPPER: 'Souper',
 }

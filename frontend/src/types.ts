@@ -9,7 +9,7 @@ export type DayOfWeek =
   | 'SATURDAY'
   | 'SUNDAY'
 
-export type MealType = 'DINNER' | 'SUPPER'
+export type MealType = 'BREAKFAST' | 'DINNER' | 'SUPPER'
 export type MealStatus = 'PLANNED' | 'MADE' | 'SKIPPED'
 
 export type Suggestion = {

@@ -2,7 +2,7 @@ import { MealStatus, Prisma } from '@prisma/client'
 import { orderedDays, orderedMeals } from './constants.js'
 import { prisma } from './prisma.js'
 
-function getWeekStart(date = new Date()) {
+export function getWeekStart(date = new Date()) {
   const utcDate = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
   const day = utcDate.getUTCDay()
   const diff = day === 0 ? -6 : 1 - day
@@ -93,6 +93,7 @@ export function weekLabel(startDate: Date, locale: string) {
   const formatter = new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'long',
+    timeZone: 'UTC',
   })
 
   return `${formatter.format(startDate)} - ${formatter.format(end)}`

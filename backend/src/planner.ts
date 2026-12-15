@@ -1,0 +1,255 @@
+import { MealStatus, MealType, Prisma, ShoppingSection } from '@prisma/client'
+import { Router } from 'express'
+import { z } from 'zod'
+import { orderedDays } from './constants.js'
+import { prisma } from './prisma.js'
+import { getWeekStart } from './week.js'
+
+const dayMs = 86_400_000
+const isoDay = (date: Date) => date.toISOString().slice(0, 10)
+const dateFrom = (value: string) => new Date(value + 'T00:00:00Z')
+const weekday = (date: Date) => orderedDays[(date.getUTCDay() + 6) % 7]
+const sectionNames: Record<ShoppingSection, string> = {
+  PRODUCE: 'Fruits et légumes',
+  MEAT: 'Viandes',
+  DAIRY: 'Produits laitiers',
+  PANTRY: 'Garde-manger',
+  OTHER: 'Autres',
+}
+
+const id = z.string().regex(/^[a-z0-9-]{8,80}$/i)
+const label = z.string().trim().min(1).max(250)
+const dateKey = z.iso.date()
+const recipeInput = z.object({
+  id,
+  name: label,
+  url: z.string().max(2048),
+  notes: z.string().max(20_000),
+  markdown: z.string().max(160_000),
+  yield: z.string().max(250),
+  favorite: z.boolean(),
+  archived: z.boolean(),
+  types: z.array(label).max(100),
+  tags: z.array(label).max(100),
+  ingredients: z.array(z.tuple([label, z.string().max(250), z.boolean(), z.boolean(), z.string().max(250).nullable()])).max(500),
+})
+const mealInput = z.object({
+  date: dateKey,
+  type: z.enum(MealType),
+  meal: z.object({
+    recipeId: id,
+    name: z.string().max(250).optional(),
+    note: z.string().max(20_000).optional(),
+    leftover: z.boolean().optional(),
+    url: z.string().max(2048).optional(),
+    status: z.enum(MealStatus).optional(),
+  }).nullable(),
+})
+const groceryInput = z.object({
+  id,
+  week: dateKey,
+  item: z.object({
+    name: label,
+    quantity: z.string().max(250),
+    aisle: label,
+    done: z.boolean(),
+    ingredientId: id.optional(),
+    recipeId: id.optional(),
+  }).nullable(),
+})
+const preference = z.union([
+  z.object({key:z.literal('settings'),value:z.object({
+    weekStartDay:z.enum(['Samedi','Dimanche','Lundi']).optional(),
+    language:z.enum(['Français (Canada)','English (Canada)']).optional(),
+    theme:z.enum(['Système','Clair','Foncé']).optional(),
+    accent:z.enum(['Vert forêt','Bleu','Terracotta','Personnalisée']).optional(),
+    customAccent:z.string().regex(/^#[a-f\d]{6}$/i).optional(),
+  })}),
+  z.object({key:z.enum(['sections','types','units']),value:z.array(z.string().max(250)).max(1500)}),
+  z.object({key:z.string().regex(/^aisle:.+$/u).max(300),value:label}),
+  z.object({key:z.string().regex(/^order:.+$/u).max(300),value:z.array(z.string().min(1).max(250)).max(5000)}),
+  z.object({key:z.string().regex(/^catalog:.+$/u).max(300),value:z.object({name:label,weeks:z.array(dateKey).max(5000)})}),
+])
+const mutation = z.object({
+  recipes: z.array(recipeInput).max(100),
+  meals: z.array(mealInput).max(100),
+  groceries: z.array(groceryInput).max(500),
+  preferences: z.array(preference).max(1000),
+})
+
+const recipeRelations = {
+  recipeTags: { include: { tag: true } },
+  recipeIngredients: { include: { ingredient: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] },
+} satisfies Prisma.RecipeInclude
+
+// A legacy meal could be saved with just a title. Give it a recipe without changing the
+// meal's title, note, saved link, status or calendar slot.
+async function linkLegacyMeals() {
+  const meals = await prisma.mealEntry.findMany({
+    where: { recipeId: null, NOT: { title: '' } },
+    select: { id: true, title: true, recipeUrl: true },
+  })
+  for (const meal of meals) {
+    const name = meal.title.trim().slice(0, 250)
+    if (!name) continue
+    await prisma.$transaction(async (tx) => {
+      const recipe = await tx.recipe.upsert({
+        where: { name },
+        create: { name, url: meal.recipeUrl },
+        update: {},
+      })
+      await tx.mealEntry.updateMany({ where: { id: meal.id, recipeId: null }, data: { recipeId: recipe.id } })
+    })
+  }
+}
+
+type Tx = Prisma.TransactionClient
+type RecipeInput = z.infer<typeof recipeInput>
+
+async function saveRecipe(tx: Tx, input: RecipeInput) {
+  const data = {
+    name: input.name,
+    url: input.url || null,
+    notes: input.notes,
+    markdown: input.markdown,
+    yieldText: input.yield,
+    isFavorite: input.favorite,
+    isArchived: input.archived,
+    types: [...new Set(input.types)],
+  }
+  await tx.recipe.upsert({ where: { id: input.id }, create: { id: input.id, ...data }, update: data })
+
+  // Keep the legacy replacement semantics and commit both sets of links with the recipe.
+  await tx.recipeTag.deleteMany({ where: { recipeId: input.id } })
+  await tx.recipeIngredient.deleteMany({ where: { recipeId: input.id } })
+  for (const name of [...new Set(input.tags)]) {
+    const tag = await tx.tag.upsert({ where: { name }, create: { name }, update: {} })
+    await tx.recipeTag.create({ data: { recipeId: input.id, tagId: tag.id } })
+  }
+  const ingredients = []
+  for (const [sortOrder, [name, quantityText, isPantryStaple, fromMarkdown, group]] of input.ingredients.entries()) {
+    const ingredient = await tx.ingredient.upsert({ where: { name }, create: { name }, update: {} })
+    ingredients.push({ recipeId: input.id, ingredientId: ingredient.id, quantityText, isPantryStaple, fromMarkdown, sortOrder, group })
+  }
+  if (ingredients.length) await tx.recipeIngredient.createMany({ data: ingredients })
+}
+
+async function canonicalWeek(tx: Tx, date: Date) {
+  const startDate = getWeekStart(date)
+  return tx.week.upsert({ where: { startDate }, create: { startDate }, update: {} })
+}
+
+export const plannerRouter = Router()
+
+plannerRouter.get('/workspace', async (_request, response) => {
+  await linkLegacyMeals()
+  const [recipes, weeks, preferences] = await prisma.$transaction([
+    prisma.recipe.findMany({ include: recipeRelations, orderBy: { name: 'asc' } }),
+    prisma.week.findMany({
+      include: {
+        mealEntries: { where: { recipeId: { not: null } } },
+        shoppingList: { include: { items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } },
+      },
+      orderBy: { startDate: 'asc' },
+    }),
+    prisma.plannerPreference.findMany(),
+  ])
+
+  response.json({
+    recipes: recipes.map(recipe => ({
+      id: recipe.id,
+      name: recipe.name,
+      url: recipe.url ?? '',
+      notes: recipe.notes,
+      markdown: recipe.markdown,
+      yield: recipe.yieldText,
+      favorite: recipe.isFavorite,
+      archived: recipe.isArchived,
+      types: recipe.types,
+      tags: recipe.recipeTags.map(({ tag }) => tag.name),
+      ingredients: recipe.recipeIngredients.map(line => [
+        line.ingredient.name, line.quantityText, line.isPantryStaple, line.fromMarkdown, line.group,
+      ]),
+    })),
+    meals: weeks.flatMap(week => week.mealEntries.map(meal => ({
+      date: isoDay(new Date(week.startDate.getTime() + orderedDays.indexOf(meal.dayOfWeek) * dayMs)),
+      type: meal.mealType,
+      meal: {
+        recipeId: meal.recipeId,
+        name: meal.title,
+        note: meal.notes,
+        leftover: meal.isLeftover,
+        url: meal.recipeUrl || undefined,
+        status: meal.status,
+      },
+    }))),
+    groceries: weeks.flatMap(week => week.shoppingList?.items.map(item => ({
+      id: item.id,
+      week: isoDay(week.startDate),
+      item: {
+        name: item.label,
+        quantity: item.quantityText ?? '',
+        aisle: item.sectionName ?? (item.section ? sectionNames[item.section] : 'Autres'),
+        done: item.checked,
+        ingredientId: item.ingredientId || undefined,
+        recipeId: item.sourceRecipeId || undefined,
+      },
+    })) ?? []),
+    preferences: Object.fromEntries(preferences.map(({ key, value }) => [key, value])),
+  })
+})
+
+plannerRouter.patch('/workspace', async (request, response) => {
+  const changes = mutation.parse(request.body)
+  await prisma.$transaction(async (tx) => {
+    for (const recipe of changes.recipes) await saveRecipe(tx, recipe)
+    for (const { date, type, meal } of changes.meals) {
+      const day = dateFrom(date)
+      const week = await canonicalWeek(tx, day)
+      const where = { weekId: week.id, dayOfWeek: weekday(day), mealType: type }
+      if (!meal) {
+        await tx.mealEntry.updateMany({
+          where,
+          data: { title: '', notes: '', recipeId: null, recipeUrl: null, isLeftover: false, status: MealStatus.PLANNED },
+        })
+        continue
+      }
+      const recipe = await tx.recipe.findUniqueOrThrow({ where: { id: meal.recipeId }, select: { name: true, url: true } })
+      const data = {
+        title: meal.name?.trim() || recipe.name,
+        notes: meal.note ?? '',
+        recipeId: meal.recipeId,
+        recipeUrl: meal.url || recipe.url,
+        isLeftover: meal.leftover ?? false,
+        status: meal.status ?? MealStatus.PLANNED,
+      }
+      await tx.mealEntry.upsert({ where: { weekId_dayOfWeek_mealType: where }, create: { ...where, ...data }, update: data })
+    }
+    for (const { id, week, item } of changes.groceries) {
+      if (!item) {
+        await tx.shoppingListItem.deleteMany({ where: { id, shoppingList: { week: { startDate: getWeekStart(dateFrom(week)) } } } })
+        continue
+      }
+      const storedWeek = await canonicalWeek(tx, dateFrom(week))
+      const list = await tx.shoppingList.upsert({ where: { weekId: storedWeek.id }, create: { weekId: storedWeek.id }, update: {} })
+      const data = {
+        label: item.name,
+        quantityText: item.quantity || null,
+        sectionName: item.aisle,
+        checked: item.done,
+      }
+      const existing = await tx.shoppingListItem.findUnique({ where: { id }, select: { shoppingListId: true } })
+      if (existing && existing.shoppingListId !== list.id) throw Object.assign(new Error('Article hors de cette liste.'), { status: 409 })
+      const ingredientId = item.ingredientId ?? (item.recipeId ? (await tx.ingredient.findUnique({ where: { name: item.name }, select: { id: true } }))?.id : undefined)
+      await tx.shoppingListItem.upsert({
+        where: { id },
+        create: { id, shoppingListId: list.id, ingredientId, sourceRecipeId: item.recipeId, ...data },
+        update: data,
+      })
+    }
+    for (const { key, value } of changes.preferences) {
+      await tx.plannerPreference.upsert({ where: { key }, create: { key, value }, update: { value } })
+    }
+  }, { timeout: 30_000 })
+  response.sendStatus(204)
+})

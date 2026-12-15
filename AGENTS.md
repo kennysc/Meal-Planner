@@ -9,7 +9,8 @@
 ## Run
 
 - Full stack: `docker compose up --build` from repo root. Frontend `:3000`, API `:4000`, Postgres `:5432`.
-- Backend container startup runs `npm run prisma:generate && npm run db:push && npm run seed && npm run dev`.
+- The development backend container generates Prisma, pushes the schema, and starts the dev server. Run `docker compose exec backend npm run seed` explicitly for sample data.
+- Production uses the image and separate database in `compose.production.yml`. See `docs/deployment.md`.
 - Backend local dev needs DB and env: from `backend/`, `DATABASE_URL=postgresql://mealplanner:mealplanner@localhost:5432/mealplanner?schema=public npm run dev`.
 - Frontend local dev: from `frontend/`, `npm run dev`. Vite proxies `/api` to `http://backend:4000`, which only resolves inside Docker; use `VITE_API_URL` or change the proxy target for local backend at `localhost:4000`.
 
@@ -23,7 +24,7 @@
 
 ## Backend Notes
 
-- Backend is Express 5 + TypeScript ESM + Prisma + PostgreSQL. Entrypoint is `backend/src/index.ts`; API routes and error handling are all in `backend/src/app.ts`.
+- Backend is Express 5 + TypeScript ESM + Prisma + PostgreSQL. `backend/src/index.ts` starts the app, `backend/src/app.ts` handles legacy routes and common middleware, and `backend/src/planner.ts` owns the workspace API.
 - `backend/tsconfig.json` uses `module`/`moduleResolution: NodeNext`; local TS imports must include `.js` extensions.
 - Prisma uses `@prisma/adapter-pg` with a `pg` Pool in `backend/src/prisma.ts`, not Prisma's default connector URL behavior.
 - Prisma datasource has no `url` in `schema.prisma`; `DATABASE_URL` is read by `dotenv`/process env and passed through the adapter.
@@ -35,10 +36,9 @@
 
 ## Frontend Notes
 
-- Frontend is React 19 + Vite + TypeScript. Main app logic is concentrated in `frontend/src/App.tsx`; API helpers are in `frontend/src/api.ts`.
+- Frontend is React 19 + Vite. `frontend/src/App.tsx` mounts the planner, and `frontend/src/planner/` contains its interaction, styling, translations, and workspace API client.
 - API base is `import.meta.env.VITE_API_URL ?? ''`; empty base means relative `/api` paths through Vite/Docker routing.
-- Translations are inline in `frontend/src/i18n.ts`; add UI strings to both `fr-CA` and `en-CA`. Missing keys render as the key.
-- Types used by the UI are hand-written in `frontend/src/types.ts`; keep them in sync with backend serializers when changing API shape.
+- Keep French-Canadian interface text and the English strings in `frontend/src/planner/i18n.js` in sync. The legacy serializers and their client types live in `backend/src/serializers.ts` and `frontend/src/types.ts`.
 
 ## Repo Conventions
 

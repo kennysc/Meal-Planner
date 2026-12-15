@@ -1,5 +1,7 @@
 # Planificateur de repas
 
+Pour installer l’image publiée sur un serveur, utilisez le [guide de déploiement](docs/deployment.md) et le [fichier Compose de production](compose.production.yml).
+
 ## Version actuelle
 
 - `0.2.0`

@@ -17,6 +17,7 @@ enum DayOfWeek {
 }
 
 enum MealType {
+  BREAKFAST
   DINNER
   SUPPER
 }
@@ -54,6 +55,7 @@ model MealEntry {
   status      MealStatus  @default(PLANNED)
   recipeUrl   String?
   recipeId    String?
+  isLeftover  Boolean     @default(false)
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   week        Week        @relation(fields: [weekId], references: [id], onDelete: Cascade)
@@ -70,6 +72,9 @@ model Recipe {
   name            String              @unique
   url             String?
   notes           String              @default("")
+  markdown        String              @default("")
+  yieldText       String              @default("")
+  types           String[]            @default([])
   sortOrder       Int                 @default(0)
   isFavorite      Boolean             @default(false)
   isArchived      Boolean             @default(false)
@@ -118,6 +123,7 @@ model RecipeIngredient {
   group         String?
   sortOrder     Int        @default(0)
   isPantryStaple Boolean   @default(false)
+  fromMarkdown  Boolean   @default(false)
   recipe        Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
   ingredient    Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
 
@@ -142,6 +148,7 @@ model ShoppingListItem {
   quantityText    String?
   checked         Boolean          @default(false)
   section         ShoppingSection?
+  sectionName     String?
   sourceRecipeId  String?
   sourceMealEntryId String?
   createdAt       DateTime         @default(now())
@@ -155,4 +162,9 @@ model ShoppingListItem {
   @@index([ingredientId])
   @@index([sourceRecipeId])
   @@index([sourceMealEntryId])
+}
+
+model PlannerPreference {
+  key   String @id
+  value Json
 }

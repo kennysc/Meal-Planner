@@ -1,0 +1,33 @@
+# Déploiement avec Docker Compose
+
+GitHub Actions publie les images Linux `amd64` et `arm64` dans GitHub Container Registry après les vérifications pour chaque push sur `main`. Les images reçoivent les étiquettes `latest` et `sha-<commit>`.
+
+Sur le serveur, copiez [compose.production.yml](../compose.production.yml) dans un répertoire dédié. Aucun dépôt ni environnement Node n’est requis sur le serveur. Créez un fichier `.env` à côté de Compose. Pour une nouvelle base, générez une valeur avec `openssl rand -hex 24`.
+
+```dotenv
+POSTGRES_PASSWORD=replace-with-your-hex-password
+MEALPLANNER_PORT=3000
+```
+
+Si le paquet GHCR est privé, authentifiez le moteur Docker auprès de `ghcr.io` avec un jeton qui peut lire le paquet. Lancez ensuite Compose.
+
+```bash
+docker compose -f compose.production.yml up -d --pull always
+docker compose -f compose.production.yml ps
+```
+
+L’application écoute sur le port 3000 par défaut. Seul le port de l’application est publié. Le conteneur applique le schéma Prisma au démarrage. Les données sont stockées dans le volume PostgreSQL `postgres_data`. La même commande récupère et démarre les mises à jour. Pour épingler une révision, ajoutez `MEALPLANNER_IMAGE=ghcr.io/kennysc/meal-planner:sha-<commit>` au fichier `.env`.
+
+Avant de reprendre une base existante, faites une sauvegarde. Conservez le même projet Compose et le même volume, puis renseignez le mot de passe de la base existante. L’application conserve les recettes, semaines et listes existantes. Un repas enregistré uniquement avec un titre reçoit une recette liée la première fois que le nouveau planificateur charge les données.
+
+Pour remplacer l’ancien Compose à deux conteneurs applicatifs, arrêtez ses services `frontend` et `backend` avant de démarrer la production afin de libérer le port 3000. Gardez la base et son volume.
+
+## Installation sur un appareil
+
+Servez l’application en HTTPS derrière votre DNS et votre proxy. L’instance est un espace partagé et les utilisateurs qui y ont accès peuvent modifier les données. Pour un accès hors de votre réseau privé, protégez l’accès avec votre proxy ou votre VPN.
+
+Si le proxy HTTPS se trouve directement sur le serveur, vous pouvez ajouter `MEALPLANNER_BIND=127.0.0.1` au fichier `.env` pour limiter le port HTTP au serveur.
+
+- Sur iPhone ou iPad, ouvrez le site dans Safari, puis utilisez **Partager → Sur l’écran d’accueil** et **Ouvrir comme app web**.
+- Sur Android, ouvrez le site dans Chrome et utilisez **Installer l’application** dans le menu.
+- L’icône d’impression du planificateur ouvre un aperçu. L’icône d’impression dans l’aperçu ouvre le dialogue système, qui permet d’enregistrer un PDF.

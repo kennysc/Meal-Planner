@@ -9,4 +9,4 @@ COPY . .
 
 EXPOSE 4000
 
-CMD ["sh", "-c", "npm run prisma:generate && npm run db:push && npm run seed && npm run dev"]
+CMD ["sh", "-c", "npm run prisma:generate && npm run db:push && exec npm run dev"]

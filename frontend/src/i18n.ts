@@ -237,8 +237,8 @@ const dayLabels: Record<Locale, Record<DayOfWeek, string>> = {
 }
 
 const mealLabels: Record<Locale, Record<MealType, string>> = {
-  'fr-CA': { DINNER: 'Dîner', SUPPER: 'Souper' },
-  'en-CA': { DINNER: 'Dinner', SUPPER: 'Supper' },
+  'fr-CA': { BREAKFAST: 'Déjeuner', DINNER: 'Dîner', SUPPER: 'Souper' },
+  'en-CA': { BREAKFAST: 'Breakfast', DINNER: 'Dinner', SUPPER: 'Supper' },
 }
 
 const statusLabels: Record<Locale, Record<MealStatus, string>> = {

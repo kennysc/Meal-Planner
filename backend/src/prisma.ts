@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import { config } from './config.js'
 
 const pool = new Pool({ connectionString: config.databaseUrl })
-const adapter = new PrismaPg(pool)
+const schema = new URL(config.databaseUrl).searchParams.get('schema') ?? 'public'
+const adapter = new PrismaPg(pool, { schema })
 
 export const prisma = new PrismaClient({ adapter })
