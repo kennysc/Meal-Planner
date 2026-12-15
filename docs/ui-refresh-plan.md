@@ -197,14 +197,16 @@ Goal: make tags, ingredients, and inline suggestions feel intentional and consis
 ## Phase 7: Shopping, History, Settings, and Secondary Flows
 Goal: bring the rest of the app up to the same consistency level.
 
-- [ ] Improve shopping list row hierarchy and spacing.
-- [ ] Make shopping interactions clearer on small screens.
-- [ ] Add better visual affordance for drag/reorder if that behavior remains, and verify it works on touch devices.
-- [ ] Improve history card hierarchy and active-state treatment.
-- [ ] Polish settings modal content after it uses the unified modal pattern.
-- [ ] Improve week picker density, spacing, responsiveness, and keyboard/touch selection.
-- [ ] Polish ingredient confirm/picker modal content after they use the shared modal system.
-- [ ] Verify shopping/history/settings/week picker empty, disabled, and error-adjacent states are understandable.
+- [x] Improve shopping list row hierarchy and spacing.
+- [x] Make shopping interactions clearer on small screens.
+- [x] Add better visual affordance for drag/reorder if that behavior remains, and verify it works on touch devices.
+  - Removed instead: the order was never persisted (server sorts unchecked-first by creation date) and HTML5 drag did not work on touch.
+- [x] Improve history card hierarchy and active-state treatment.
+  - N/A: the history view was replaced by the week picker; dead `.history-card` styles removed.
+- [x] Polish settings modal content after it uses the unified modal pattern.
+- [x] Improve week picker density, spacing, responsiveness, and keyboard/touch selection.
+- [x] Polish ingredient confirm/picker modal content after they use the shared modal system.
+- [x] Verify shopping/history/settings/week picker empty, disabled, and error-adjacent states are understandable.
 
 ### Pause / Test / Commit
 - [ ] Pause and ask the user to test Phase 7.

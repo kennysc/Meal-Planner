@@ -323,7 +323,7 @@ function getFocusableElements(container: HTMLElement) {
     container.querySelectorAll<HTMLElement>(
       'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter((element) => !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true')
+  ).filter((element) => !element.hasAttribute('disabled') && element.getAttribute('tabindex') !== '-1' && element.getAttribute('aria-hidden') !== 'true')
 }
 
 function ModalShell({
@@ -454,8 +454,9 @@ function App() {
   const [weekPickerOpen, setWeekPickerOpen] = useState(false)
   const [calendarMonth, setCalendarMonth] = useState(() => startOfMonth(new Date()))
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(() => new Date())
-  const dragIndex = useRef<number | null>(null)
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
+  const calendarGridRef = useRef<HTMLDivElement | null>(null)
+  const pendingCalendarFocusRef = useRef(false)
+  const [shoppingError, setShoppingError] = useState<string | null>(null)
   const [recipeSearch, setRecipeSearch] = useState('')
   const [tagSearch, setTagSearch] = useState('')
   const [ingredientSearch, setIngredientSearch] = useState('')
@@ -668,7 +669,8 @@ function App() {
 
   function setAccentForTheme(nextAccent: AccentName) {
     const prefix = theme === 'dark' ? 'dark' : 'light'
-    window.localStorage.setItem(`${prefix}-accent`, nextAccent)
+    if (nextAccent === DEFAULT_ACCENT[theme]) window.localStorage.removeItem(`${prefix}-accent`)
+    else window.localStorage.setItem(`${prefix}-accent`, nextAccent)
     if (theme === 'dark') setDarkAccent(nextAccent)
     else setLightAccent(nextAccent)
   }
@@ -690,12 +692,13 @@ function App() {
     setSettingsOpen(false)
   }
 
-  function resetAccent() {
-    const nextAccent = DEFAULT_ACCENT[theme]
-    window.localStorage.removeItem(`${theme}-accent`)
-    if (theme === 'dark') setDarkAccent(nextAccent)
-    else setLightAccent(nextAccent)
+  function previewAccent(nextAccent: AccentName) {
     setAccentDraft(nextAccent)
+    document.documentElement.style.setProperty('--accent', `var(--ctp-${nextAccent})`)
+  }
+
+  function resetAccent() {
+    previewAccent(DEFAULT_ACCENT[theme])
   }
 
   function findRecipeByName(name: string, source = recipes) {
@@ -1168,13 +1171,21 @@ function App() {
 
   function handleOpenIngredientPicker() {
     if (!ingredientConfirmDialog) return
+    setShoppingError(null)
     setIngredientDialog(ingredientConfirmDialog)
     setIngredientConfirmDialog(null)
   }
 
   async function handleConfirmIngredients() {
     if (!week || !ingredientDialog) return
-    const response = await addRecipeIngredients(week.id, ingredientDialog.mealId, selectedIngredientIds)
+    let response: Awaited<ReturnType<typeof addRecipeIngredients>>
+    try {
+      response = await addRecipeIngredients(week.id, ingredientDialog.mealId, selectedIngredientIds)
+    } catch {
+      setShoppingError(t(locale, 'actionFailed'))
+      return
+    }
+    setShoppingError(null)
     setWeek((current) =>
       current
         ? {
@@ -1190,51 +1201,51 @@ function App() {
     setSelectedIngredientIds([])
   }
 
-  async function handleAddShoppingItem() {
-    if (!week || !shoppingDraft.trim()) return
-    const response = await addShoppingItem(week.id, { label: shoppingDraft.trim() })
+  function setShoppingItems(update: (items: ShoppingItem[]) => ShoppingItem[]) {
     setWeek((current) =>
       current
         ? {
             ...current,
             shoppingList: {
               ...current.shoppingList,
-              items: [...current.shoppingList.items, response.item],
+              items: update(current.shoppingList.items),
             },
           }
         : current,
     )
-    setShoppingDraft('')
+  }
+
+  async function handleAddShoppingItem() {
+    const label = shoppingDraft.trim()
+    if (!week || !label) return
+    try {
+      const response = await addShoppingItem(week.id, { label })
+      setShoppingItems((items) => [...items, response.item])
+      setShoppingDraft('')
+      setShoppingError(null)
+    } catch {
+      setShoppingError(t(locale, 'actionFailed'))
+    }
   }
 
   async function toggleShoppingItem(item: ShoppingItem) {
-    const response = await updateShoppingItem(item.id, { checked: !item.checked })
-    setWeek((current) =>
-      current
-        ? {
-            ...current,
-            shoppingList: {
-              ...current.shoppingList,
-              items: current.shoppingList.items.map((existing) => (existing.id === item.id ? response.item : existing)),
-            },
-          }
-        : current,
-    )
+    const checked = !item.checked
+    setShoppingItems((items) => items.map((existing) => (existing.id === item.id ? { ...existing, checked } : existing)))
+    try {
+      const response = await updateShoppingItem(item.id, { checked })
+      setShoppingItems((items) => items.map((existing) => (existing.id === item.id ? response.item : existing)))
+      setShoppingError(null)
+    } catch {
+      setShoppingItems((items) => items.map((existing) => (existing.id === item.id ? { ...existing, checked: item.checked } : existing)))
+      setShoppingError(t(locale, 'actionFailed'))
+    }
   }
 
-  async function removeShoppingItem(itemId: string) {
-    await deleteShoppingItem(itemId)
-    setWeek((current) =>
-      current
-        ? {
-            ...current,
-            shoppingList: {
-              ...current.shoppingList,
-              items: current.shoppingList.items.filter((item) => item.id !== itemId),
-            },
-          }
-        : current,
-    )
+  async function removeShoppingItems(itemIds: string[]) {
+    const results = await Promise.allSettled(itemIds.map((itemId) => deleteShoppingItem(itemId)))
+    const removedIds = new Set(itemIds.filter((_, index) => results[index].status === 'fulfilled'))
+    setShoppingItems((items) => items.filter((item) => !removedIds.has(item.id)))
+    setShoppingError(removedIds.size === itemIds.length ? null : t(locale, 'actionFailed'))
   }
 
   async function handleCreateRecipe() {
@@ -1265,6 +1276,28 @@ function App() {
     setCalendarMonth(startOfMonth(baseDate))
     setWeekPickerOpen(true)
   }
+
+  function selectCalendarDate(date: Date) {
+    setSelectedCalendarDate(date)
+    if (date.getFullYear() !== calendarMonth.getFullYear() || date.getMonth() !== calendarMonth.getMonth()) {
+      setCalendarMonth(startOfMonth(date))
+    }
+  }
+
+  function handleCalendarKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
+    const offset = offsets[event.key]
+    if (offset === undefined) return
+    event.preventDefault()
+    selectCalendarDate(new Date(selectedCalendarDate.getFullYear(), selectedCalendarDate.getMonth(), selectedCalendarDate.getDate() + offset))
+    pendingCalendarFocusRef.current = true
+  }
+
+  useEffect(() => {
+    if (!pendingCalendarFocusRef.current) return
+    pendingCalendarFocusRef.current = false
+    calendarGridRef.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus()
+  }, [selectedCalendarDate, calendarMonth])
 
   async function handleOpenSelectedWeek() {
     const selectedWeekStart = toDateString(startOfWeek(selectedCalendarDate))
@@ -1323,6 +1356,7 @@ function App() {
   const today = new Date()
   const calendarDays = useMemo(() => buildCalendarDays(calendarMonth), [calendarMonth])
   const selectedWeekStart = toDateString(startOfWeek(selectedCalendarDate))
+  const selectedDayVisible = calendarDays.some((item) => sameDate(item, selectedCalendarDate))
   const createdWeekStarts = useMemo(() => new Set(weeks.map((item) => normalizeWeekStart(item.startDate))), [weeks])
   const ingredientGroupSuggestions = useMemo(() => Array.from(new Set([
     ...commonIngredientGroups(locale),
@@ -1523,70 +1557,83 @@ function App() {
     )
   }
 
-  function handleShoppingDragStart(index: number) {
-    dragIndex.current = index
-  }
-
-  function handleShoppingDragOver(event: React.DragEvent, index: number) {
-    event.preventDefault()
-    setDragOverIndex(index)
-    const from = dragIndex.current
-    if (from === null || from === index) return
-    setWeek((current) => {
-      if (!current) return current
-      const items = [...current.shoppingList.items]
-      const [moved] = items.splice(from, 1)
-      items.splice(index, 0, moved)
-      dragIndex.current = index
-      return { ...current, shoppingList: { ...current.shoppingList, items } }
-    })
-  }
-
-  function handleShoppingDragEnd() {
-    dragIndex.current = null
-    setDragOverIndex(null)
+  function renderShoppingCount(currentWeek: Week) {
+    const items = currentWeek.shoppingList.items
+    if (items.length === 0) return null
+    const checkedCount = items.filter((item) => item.checked).length
+    return (
+      <span className="badge shopping-count" title={t(locale, 'itemsChecked')} aria-label={`${t(locale, 'itemsChecked')}: ${checkedCount} / ${items.length}`}>
+        {checkedCount}/{items.length}
+      </span>
+    )
   }
 
   function renderShoppingContent(currentWeek: Week) {
+    // Mirror the server order (unchecked first) so items don't jump on reload.
+    const items = [
+      ...currentWeek.shoppingList.items.filter((item) => !item.checked),
+      ...currentWeek.shoppingList.items.filter((item) => item.checked),
+    ]
+    const checkedIds = items.filter((item) => item.checked).map((item) => item.id)
+
     return (
       <>
-        <div className="shopping-entry-row">
+        <form
+          className="shopping-entry-row"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void handleAddShoppingItem()
+          }}
+        >
           <input
             value={shoppingDraft}
             placeholder={t(locale, 'addItem')}
+            aria-label={t(locale, 'addItem')}
+            enterKeyHint="done"
             onChange={(event) => setShoppingDraft(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter') void handleAddShoppingItem() }}
           />
           <button
             className="primary-button icon-button"
-            onClick={() => void handleAddShoppingItem()}
+            type="submit"
+            disabled={!shoppingDraft.trim()}
             aria-label={t(locale, 'add')}
             title={t(locale, 'add')}
           >
             <span aria-hidden="true">+</span>
           </button>
-        </div>
-        {currentWeek.shoppingList.items.length > 0 ? (
-          <div className="shopping-list">
-            {currentWeek.shoppingList.items.map((item, index) => (
-              <label
-                key={item.id}
-                className={['shopping-item', item.checked ? 'checked' : '', dragOverIndex === index ? 'drag-over' : ''].filter(Boolean).join(' ')}
-                draggable
-                onDragStart={() => handleShoppingDragStart(index)}
-                onDragOver={(event) => handleShoppingDragOver(event, index)}
-                onDragEnd={handleShoppingDragEnd}
-              >
-                <input type="checkbox" checked={item.checked} onChange={() => void toggleShoppingItem(item)} />
-                <span className="shopping-copy">
-                  <strong>{item.label}</strong>
-                  {item.quantityText ? <small>{item.quantityText}</small> : null}
-                </span>
-                <button className="ghost-button" onClick={() => void removeShoppingItem(item.id)}>
-                  ×
+        </form>
+        {shoppingError ? <p className="form-error" role="alert">{shoppingError}</p> : null}
+        {items.length > 0 ? (
+          <ul className="shopping-list">
+            {items.map((item) => (
+              <li key={item.id} className={item.checked ? 'shopping-item checked' : 'shopping-item'}>
+                <label className="shopping-item-toggle">
+                  <input type="checkbox" checked={item.checked} onChange={() => void toggleShoppingItem(item)} />
+                  <span className="shopping-copy">
+                    <strong>{item.label}</strong>
+                    {item.quantityText ? <small>{item.quantityText}</small> : null}
+                  </span>
+                </label>
+                <button
+                  className="ghost-button icon-button shopping-remove-button"
+                  type="button"
+                  onClick={() => void removeShoppingItems([item.id])}
+                  aria-label={`${t(locale, 'removeItem')} ${item.label}`}
+                  title={t(locale, 'removeItem')}
+                >
+                  <span aria-hidden="true">×</span>
                 </button>
-              </label>
+              </li>
             ))}
+          </ul>
+        ) : (
+          <p className="empty-state">{t(locale, 'emptyShoppingList')}</p>
+        )}
+        {checkedIds.length > 0 ? (
+          <div className="shopping-footer">
+            <button className="ghost-button" type="button" onClick={() => void removeShoppingItems(checkedIds)}>
+              {t(locale, 'clearChecked')} ({checkedIds.length})
+            </button>
           </div>
         ) : null}
       </>
@@ -1726,7 +1773,7 @@ function App() {
           <section className={currentMobileTab === 'shopping' ? 'content-column mobile-only' : 'content-column mobile-only hidden'}>
             <article className="panel shopping-panel">
               <div className="panel-header planner-header-row">
-                <h2>{t(locale, 'shoppingList')}</h2>
+                <h2>{t(locale, 'shoppingList')} {renderShoppingCount(week)}</h2>
                 {renderWeekPickerTrigger()}
               </div>
               {renderShoppingContent(week)}
@@ -1983,7 +2030,7 @@ function App() {
           <aside className={showSidebarShoppingList ? 'sidebar-column' : 'sidebar-column hidden'}>
             <article className="panel shopping-panel">
               <div className="panel-header">
-                <h2>{t(locale, 'shoppingList')}</h2>
+                <h2>{t(locale, 'shoppingList')} {renderShoppingCount(week)}</h2>
               </div>
               {renderShoppingContent(week)}
             </article>
@@ -2276,21 +2323,20 @@ function App() {
           className="settings-modal"
           footer={(
             <>
-              <button className="secondary-button" onClick={resetAccent}>{t(locale, 'resetColors')}</button>
+              <button className="ghost-button settings-reset-button" onClick={resetAccent} disabled={accentDraft === DEFAULT_ACCENT[theme]}>{t(locale, 'resetColors')}</button>
+              <button className="secondary-button" onClick={closeSettings}>{t(locale, 'cancel')}</button>
               <button className="primary-button" onClick={applyAccentDraft}>{t(locale, 'save')}</button>
             </>
           )}
         >
-          <p className="settings-copy">{t(locale, 'accentColor')}</p>
-          <div className="accent-grid">
+          <p className="settings-copy" id="settings-accent-label">{t(locale, 'accentColor')}</p>
+          <div className="accent-grid" role="group" aria-labelledby="settings-accent-label">
             {CATPPUCCIN_ACCENTS.map((accent) => (
               <button
                 key={accent}
                 className={accentDraft === accent ? 'accent-option active' : 'accent-option'}
-                onClick={() => {
-                  setAccentDraft(accent)
-                  document.documentElement.style.setProperty('--accent', `var(--ctp-${accent})`)
-                }}
+                aria-pressed={accentDraft === accent}
+                onClick={() => previewAccent(accent)}
               >
                 <span className="settings-color-swatch" style={{ background: `var(--ctp-${accent})` }} />
                 <span>{t(locale, accent)}</span>
@@ -2310,31 +2356,42 @@ function App() {
           className="week-picker-modal"
           footer={(
             <>
-              <button className="secondary-button" onClick={() => setWeekPickerOpen(false)}>{t(locale, 'close')}</button>
+              <p className="week-picker-status" aria-live="polite">
+                <strong>
+                  {t(locale, 'weekOf')} {new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(startOfWeek(selectedCalendarDate))}
+                </strong>
+                <span>{createdWeekStarts.has(selectedWeekStart) ? t(locale, 'weekStatusExisting') : t(locale, 'weekStatusNew')}</span>
+              </p>
+              <button className="secondary-button" onClick={() => setWeekPickerOpen(false)}>{t(locale, 'cancel')}</button>
               <button className="primary-button" onClick={() => void handleOpenSelectedWeek()}>{t(locale, 'openWeek')}</button>
             </>
           )}
         >
             <div className="calendar-header">
-              <button className="secondary-button icon-button" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label={t(locale, 'previousMonth')}>
+              <button className="secondary-button icon-button" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label={t(locale, 'previousMonth')} title={t(locale, 'previousMonth')}>
                 <span aria-hidden="true">‹</span>
               </button>
-              <strong>{new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(calendarMonth)}</strong>
-              <button className="secondary-button icon-button" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label={t(locale, 'nextMonth')}>
+              <strong className="calendar-month-label" aria-live="polite">{new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(calendarMonth)}</strong>
+              <button className="secondary-button calendar-today-button" onClick={() => selectCalendarDate(new Date())}>
+                {t(locale, 'thisWeek')}
+              </button>
+              <button className="secondary-button icon-button" onClick={() => setCalendarMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label={t(locale, 'nextMonth')} title={t(locale, 'nextMonth')}>
                 <span aria-hidden="true">›</span>
               </button>
             </div>
-            <div className="calendar-grid calendar-grid-head">
+            <div className="calendar-grid calendar-grid-head" aria-hidden="true">
               {DAYS.map((day) => (
                 <span key={day} className="calendar-weekday">{dayLabel(locale, day).slice(0, 3)}</span>
               ))}
             </div>
-            <div className="calendar-grid">
+            <div className="calendar-grid" ref={calendarGridRef} role="group" aria-label={t(locale, 'openWeek')} onKeyDown={handleCalendarKeyDown}>
               {calendarDays.map((day) => {
                 const isToday = sameDate(day, today)
-                const isSelected = toDateString(startOfWeek(day)) === selectedWeekStart
+                const weekStart = toDateString(startOfWeek(day))
+                const isSelected = weekStart === selectedWeekStart
                 const isOutsideMonth = day.getMonth() !== calendarMonth.getMonth()
-                const hasWeek = sameDate(day, startOfWeek(day)) && createdWeekStarts.has(toDateString(startOfWeek(day)))
+                const hasWeek = createdWeekStarts.has(weekStart)
+                const isFocusTarget = selectedDayVisible ? sameDate(day, selectedCalendarDate) : sameDate(day, calendarMonth)
                 return (
                   <button
                     key={day.toISOString()}
@@ -2345,14 +2402,21 @@ function App() {
                       isSelected ? 'selected' : '',
                       isOutsideMonth ? 'outside-month' : '',
                     ].filter(Boolean).join(' ')}
+                    tabIndex={isFocusTarget ? 0 : -1}
                     onClick={() => setSelectedCalendarDate(day)}
-                    aria-label={isToday ? `${day.getDate()} ${t(locale, 'today')}` : undefined}
-                    title={isToday ? t(locale, 'today') : undefined}
+                    onDoubleClick={() => void handleOpenSelectedWeek()}
+                    aria-pressed={isSelected}
+                    aria-current={isToday ? 'date' : undefined}
+                    aria-label={new Intl.DateTimeFormat(locale, { dateStyle: 'full' }).format(day)}
                   >
                     <span>{day.getDate()}</span>
                   </button>
                 )
               })}
+            </div>
+            <div className="calendar-legend" aria-hidden="true">
+              <span><i className="calendar-legend-swatch has-week" />{t(locale, 'existingWeek')}</span>
+              <span><i className="calendar-legend-swatch today" />{t(locale, 'today')}</span>
             </div>
         </ModalShell>
       ) : null}
@@ -2396,7 +2460,10 @@ function App() {
             </>
           )}
         >
-          <p>{ingredientConfirmDialog.recipe.name}</p>
+          <p className="ingredient-confirm-copy">
+            <strong>{ingredientConfirmDialog.recipe.name}</strong>
+            <span>{ingredientConfirmDialog.recipe.ingredients.length} {t(locale, 'ingredients').toLocaleLowerCase(locale)}</span>
+          </p>
         </ModalShell>
       ) : null}
 
@@ -2410,12 +2477,24 @@ function App() {
           meta={<strong>{ingredientDialog.recipe.name}</strong>}
           footer={(
             <>
-              <button className="secondary-button" onClick={() => setIngredientDialog(null)}>{t(locale, 'close')}</button>
-              <button className="primary-button" onClick={() => void handleConfirmIngredients()}>{t(locale, 'confirmIngredients')}</button>
+              <button className="secondary-button" onClick={() => setIngredientDialog(null)}>{t(locale, 'cancel')}</button>
+              <button className="primary-button" onClick={() => void handleConfirmIngredients()} disabled={selectedIngredientIds.length === 0}>
+                {t(locale, 'confirmIngredients')} ({selectedIngredientIds.length})
+              </button>
             </>
           )}
         >
-          <div className="modal-list">
+          <div className="ingredient-picker-toolbar">
+            {selectedIngredientIds.length === ingredientDialog.recipe.ingredients.length ? (
+              <button className="ghost-button" type="button" onClick={() => setSelectedIngredientIds([])}>{t(locale, 'selectNone')}</button>
+            ) : (
+              <button className="ghost-button" type="button" onClick={() => setSelectedIngredientIds(ingredientDialog.recipe.ingredients.map((ingredient) => ingredient.ingredientId))}>
+                {t(locale, 'selectAll')}
+              </button>
+            )}
+          </div>
+          {shoppingError ? <p className="form-error" role="alert">{shoppingError}</p> : null}
+          <div className="modal-list ingredient-picker-list">
               {ingredientDialog.recipe.ingredients.map((ingredient) => (
                 <label key={ingredient.id} className="checkbox-row">
                   <input
@@ -2429,11 +2508,11 @@ function App() {
                       )
                     }
                   />
-                  <span>
-                    {ingredient.name}
-                    {ingredient.quantityText ? ` · ${ingredient.quantityText}` : ''}
-                    {ingredient.isPantryStaple ? ` · ${t(locale, 'pantryStaple')}` : ''}
+                  <span className="ingredient-picker-copy">
+                    <span>{ingredient.name}</span>
+                    {ingredient.quantityText ? <small>{ingredient.quantityText}</small> : null}
                   </span>
+                  {ingredient.isPantryStaple ? <span className="badge">{t(locale, 'pantryStaple')}</span> : null}
                 </label>
               ))}
           </div>
