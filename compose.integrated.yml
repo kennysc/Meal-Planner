@@ -1,0 +1,47 @@
+services:
+  mealplanner-app:
+    container_name: mealplanner-app
+    image: ghcr.io/kennysc/meal-planner:latest
+    restart: unless-stopped
+    ports:
+      - "3001:4000"
+    environment:
+      POSTGRES_PASSWORD: "${MEALPLANNER_POSTGRES_PASSWORD:?Set MEALPLANNER_POSTGRES_PASSWORD in .env}"
+    command:
+      - sh
+      - -ec
+      - |
+        DATABASE_URL=$$(node -e '
+          const password = encodeURIComponent(process.env.POSTGRES_PASSWORD);
+          process.stdout.write("postgresql://mealplanner:" + password + "@mealplanner-db:5432/mealplanner?schema=public");
+        ')
+        export DATABASE_URL
+        npm run db:push
+        exec node dist/index.js
+    depends_on:
+      mealplanner-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+
+  mealplanner-db:
+    container_name: mealplanner-db
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mealplanner
+      POSTGRES_USER: mealplanner
+      POSTGRES_PASSWORD: "${MEALPLANNER_POSTGRES_PASSWORD:?Set MEALPLANNER_POSTGRES_PASSWORD in .env}"
+    volumes:
+      - mealplanner_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mealplanner", "-d", "mealplanner"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  mealplanner_postgres_data:
