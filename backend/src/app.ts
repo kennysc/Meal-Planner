@@ -473,6 +473,7 @@ app.post('/api/recipes', async (req, res, next) => {
           z.object({
             name: z.string().min(1),
             quantityText: z.string().optional(),
+            preparation: z.string().trim().max(1000).nullish(),
             group: z.string().optional(),
             isPantryStaple: z.boolean().optional(),
           }),
@@ -507,6 +508,7 @@ app.post('/api/recipes', async (req, res, next) => {
               return {
                 ingredientId: ingredientRecord.id,
                 quantityText: ingredient.quantityText ?? '',
+                preparation: ingredient.preparation || null,
                 group: ingredient.group?.trim() || null,
                 sortOrder: index,
                 isPantryStaple: ingredient.isPantryStaple ?? false,
@@ -541,6 +543,7 @@ app.put('/api/recipes/:recipeId', async (req, res, next) => {
           z.object({
             name: z.string().min(1),
             quantityText: z.string().optional(),
+            preparation: z.string().trim().max(1000).nullish(),
             group: z.string().optional(),
             isPantryStaple: z.boolean().optional(),
           }),
@@ -588,6 +591,7 @@ app.put('/api/recipes/:recipeId', async (req, res, next) => {
                 return {
                   ingredientId: ingredientRecord.id,
                   quantityText: ingredient.quantityText ?? '',
+                  preparation: ingredient.preparation || null,
                   group: ingredient.group?.trim() || null,
                   sortOrder: index,
                   isPantryStaple: ingredient.isPantryStaple ?? false,

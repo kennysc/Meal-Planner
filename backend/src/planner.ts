@@ -31,7 +31,10 @@ const recipeInput = z.object({
   archived: z.boolean(),
   types: z.array(label).max(100),
   tags: z.array(label).max(100),
-  ingredients: z.array(z.tuple([label, z.string().max(250), z.boolean(), z.boolean(), z.string().max(250).nullable()])).max(500),
+  ingredients: z.array(z.tuple([
+    label, z.string().max(250), z.boolean(), z.boolean(), z.string().max(250).nullable(),
+    z.string().trim().max(1000).nullish(),
+  ])).max(500),
 })
 const mealInput = z.object({
   date: dateKey,
@@ -127,9 +130,9 @@ async function saveRecipe(tx: Tx, input: RecipeInput) {
     await tx.recipeTag.create({ data: { recipeId: input.id, tagId: tag.id } })
   }
   const ingredients = []
-  for (const [sortOrder, [name, quantityText, isPantryStaple, fromMarkdown, group]] of input.ingredients.entries()) {
+  for (const [sortOrder, [name, quantityText, isPantryStaple, fromMarkdown, group, preparation]] of input.ingredients.entries()) {
     const ingredient = await tx.ingredient.upsert({ where: { name }, create: { name }, update: {} })
-    ingredients.push({ recipeId: input.id, ingredientId: ingredient.id, quantityText, isPantryStaple, fromMarkdown, sortOrder, group })
+    ingredients.push({ recipeId: input.id, ingredientId: ingredient.id, quantityText, isPantryStaple, fromMarkdown, sortOrder, group, preparation: preparation || null })
   }
   if (ingredients.length) await tx.recipeIngredient.createMany({ data: ingredients })
 }
@@ -168,7 +171,7 @@ plannerRouter.get('/workspace', async (_request, response) => {
       types: recipe.types,
       tags: recipe.recipeTags.map(({ tag }) => tag.name),
       ingredients: recipe.recipeIngredients.map(line => [
-        line.ingredient.name, line.quantityText, line.isPantryStaple, line.fromMarkdown, line.group,
+        line.ingredient.name, line.quantityText, line.isPantryStaple, line.fromMarkdown, line.group, line.preparation,
       ]),
     })),
     meals: weeks.flatMap(week => week.mealEntries.map(meal => ({

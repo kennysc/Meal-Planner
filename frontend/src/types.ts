@@ -26,6 +26,7 @@ export type RecipeIngredient = {
   ingredientId: string
   name: string
   quantityText: string
+  preparation: string | null
   group: string | null
   isPantryStaple: boolean
 }

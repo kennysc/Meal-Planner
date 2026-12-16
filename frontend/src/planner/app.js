@@ -5,6 +5,8 @@ export function mountPlanner(root) {
   const layout = root.querySelector('.combined-layout')
   const app = root.querySelector('.combined-app')
   const status = root.querySelector('[data-sync-status]')
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+  const visualViewport = window.visualViewport
   const lifecycle = new AbortController()
   const listen = (target,event,callback,options = {}) => target.addEventListener(event,callback,{...options,signal:lifecycle.signal})
   let sync
@@ -43,7 +45,7 @@ export function mountPlanner(root) {
     'book-open':['book_2','▤'], 'shopping-basket':['shopping_basket','▱'], settings:['settings','⚙'],
     plus:['add','+'], printer:['print','⎙'], save:['save','💾'], pencil:['edit','✎'], info:['info','ⓘ'], more:['more_horiz','⋯'],
     'arrow-left':['arrow_back','‹'], previous:['chevron_left','‹'], next:['chevron_right','›'], close:['close','×'], delete:['delete','⊖'],
-    retry:['refresh','↻'], favorite:['star','★'], archive:['archive','↓'], copy:['content_copy','▣'],
+    retry:['refresh','↻'], favorite:['star','★'], archive:['archive','↓'],
     bold:['format_bold','𝐁'], italic:['format_italic','𝑰'], heading:['format_size','T'], bullets:['format_list_bulleted','☷'], 'list-ordered':['format_list_numbered','≡'],
     'file-text':['code','‹›'], quote:['format_quote','❞'], link:['link','↗'], rule:['horizontal_rule','―'], preview:['visibility','◉'], ingredientList:['playlist_add','≡⁺'],
   }
@@ -149,7 +151,8 @@ export function mountPlanner(root) {
   function snapshot() {
     const savedRecipes = new Map(recipes.map(({id,name,url,notes,markdown,yield:portions,favorite,archived,types,tags,ingredients}) => [id,{
       id,name,url,notes,markdown,yield:portions,favorite,archived,types:[...types],tags:[...tags],
-      ingredients:ingredients.map(([name,quantity,pantry,imported,group]) => [name,quantity,Boolean(pantry),Boolean(imported),group ?? null]),
+      ingredients:ingredients.map(([name,quantity,pantry,imported,group,preparation]) =>
+        [name,quantity,Boolean(pantry),Boolean(imported),group ?? null,preparation ?? null]),
     }]))
     const meals = new Map()
     for (const [day,entries] of mealsByDate) for (const [type,entry] of Object.entries(entries)) {
@@ -320,8 +323,8 @@ export function mountPlanner(root) {
   }
 
   function ingredientDraft() {
-    return state.draftIngredients ??= state.creating ? [] : currentRecipe().ingredients.filter(entry => !entry[3]).map(([name,quantity,pantry,,group]) =>
-      ({name,...splitIngredientQuantity(quantity),pantry,group}))
+    return state.draftIngredients ??= state.creating ? [] : currentRecipe().ingredients.filter(entry => !entry[3]).map(([name,quantity,pantry,,group,preparation]) =>
+      ({name,...splitIngredientQuantity(quantity),pantry,group,preparation}))
   }
 
   function ingredientQuantity({amount,unit}) {
@@ -353,21 +356,24 @@ export function mountPlanner(root) {
     let inIngredients = false
     let ingredientLevel = 6
     let ingredientHeading = null
+    let markdownGroup = null
     source.split(/\r?\n/).forEach((text,line) => {
       const heading = text.match(/^\s{0,3}(#{1,6})\s+(.+)$/)
-      const label = normalize((heading?.[2] ?? text).trim())
+      const headingText = heading?.[2].replace(/\s+#+\s*$/,'').trim()
+      const label = normalize(headingText ?? text.trim())
       const startsPreparation = preparationTitles.includes(label)
       if (['ingredients','ingredient list','liste des ingredients'].includes(label) && (heading || /^[*\s]*[\p{L} ][\p{L} *:\s]*$/u.test(text))) {
         inIngredients = true
         ingredientLevel = heading?.[1].length ?? 6
         ingredientHeading ??= line
+        markdownGroup = null
       } else if (inIngredients && heading && heading[1].length > ingredientLevel && !startsPreparation) {
-        return
+        markdownGroup = headingText.slice(0,250)
       } else if (heading || startsPreparation) {
         inIngredients = false
         preparation.push(text)
       } else if (inIngredients) {
-        if (text.trim() && !/^\s*(?:---+|[-*+•])\s*$/.test(text)) ingredients.push(parseIngredientLine(text,line))
+        if (text.trim() && !/^\s*(?:---+|[-*+•])\s*$/.test(text)) ingredients.push({...parseIngredientLine(text,line),markdownGroup})
       } else {
         preparation.push(text)
       }
@@ -379,16 +385,33 @@ export function mountPlanner(root) {
 
   function editorIngredients(source = editorMarkdown()) {
     const manual = ingredientDraft().map((entry,manualIndex) => ({...entry,manualIndex}))
-    const saved = state.creating ? [] : currentRecipe().ingredients
+    const recipe = state.creating ? null : currentRecipe()
+    const saved = recipe?.ingredients.filter(ingredient => ingredient[3]) ?? []
+    const original = recipe ? splitRecipeMarkdown(recipe.markdown).ingredients.filter(entry => normalize(entry.name)) : []
+    const savedImported = new Map()
+    for (const [index,[name,,pantry,,group,preparation]] of saved.entries()) {
+      const key = normalize(name)
+      const matches = savedImported.get(key) ?? []
+      matches.push({pantry,group:group === original[index]?.markdownGroup ? null : group,preparation})
+      savedImported.set(key,matches)
+    }
     const importedNames = new Set()
+    const occurrences = new Map()
     const imported = splitRecipeMarkdown(source).ingredients.flatMap(entry => {
       const key = normalize(entry.name)
       if (!key) return []
       importedNames.add(key)
+      const occurrence = occurrences.get(key) ?? 0
+      occurrences.set(key,occurrence + 1)
+      const metadataKey = key + ':' + occurrence
       const manualMatch = manual.find(item => normalize(item.name) === key)
-      const savedMatch = saved.find(([name]) => normalize(name) === key)
-      const override = state.ingredientOverrides?.get(key)
-      return [{...entry,pantry:override ? override.pantry : manualMatch?.pantry ?? savedMatch?.[2],group:override ? override.group : manualMatch?.group ?? savedMatch?.[4]}]
+      const savedMatch = savedImported.get(key)?.[occurrence]
+      const metadata = state.ingredientOverrides?.get(metadataKey) ?? {
+        pantry:manualMatch?.pantry ?? savedMatch?.pantry,
+        group:manualMatch?.group ?? savedMatch?.group,
+        preparation:manualMatch?.preparation ?? savedMatch?.preparation,
+      }
+      return [{...entry,...metadata,group:metadata.group ?? entry.markdownGroup,metadataKey}]
     })
     return [...manual.filter(entry => !importedNames.has(normalize(entry.name))),...imported]
   }
@@ -470,7 +493,7 @@ export function mountPlanner(root) {
         ${cards}
       </section>`
     }).join('')
-    return title('Planificateur','',{context}) + stack(weekNavigation(state.week,'planner') + row(button('Copier la semaine précédente','copy-week',{icon:'copy',plain:true})) +
+    return title('Planificateur','',{context}) + stack(weekNavigation(state.week,'planner') +
       `<div class="combined-agenda">${agenda}</div>`)
   }
 
@@ -581,10 +604,25 @@ export function mountPlanner(root) {
     return `<p class="combined-meta combined-fine"><strong>${recipe.count} ${ui(recipe.count === 1 ? 'utilisation' : 'utilisations')}</strong> · ${esc(text)}</p>`
   }
 
+  function ingredientSections(rows) {
+    const sections = new Map([['',[]]])
+    for (const {group,markup} of rows) {
+      const title = group?.trim() || ''
+      const items = sections.get(title) ?? []
+      items.push(markup)
+      sections.set(title,items)
+    }
+    return [...sections].filter(([,items]) => items.length).map(([title,items]) =>
+      `<div>${title ? `<h4 class="combined-ingredient-section-title">${esc(title)}</h4>` : ''}<ul class="combined-ingredients">${items.join('')}</ul></div>`
+    ).join('')
+  }
+
   function recipe() {
     const item = currentRecipe()
     const ingredients = box(stack(item.ingredients.length ? row(heading('Ingrédients') + button('Ajouter les ingrédients à l’épicerie','start-pick',{icon:'plus',plain:true}),true) +
-      `<ul>${item.ingredients.map(([label,amount]) => `<li>${[amount,label].filter(Boolean).map(esc).join(' · ')}</li>`).join('')}</ul>` :
+      ingredientSections(item.ingredients.map(([label,amount,,,group,preparation]) => ({
+        group,markup:`<li>${[amount,label].filter(Boolean).map(esc).join(' · ')}${preparation ? `<div class="combined-meta">${esc(preparation)}</div>` : ''}</li>`,
+      }))) :
       heading('Ingrédients') + meta('Aucun ingrédient renseigné.')))
     const instructions = box(stack(markdown(splitRecipeMarkdown(item.markdown).preparation,state.checkedSteps.get(state.recipe) ?? new Set()) || heading('Préparation') + meta('Aucune instruction renseignée.')))
     const url = /^(https?):\/\/[^\s]+$/i.test(item.url) ? item.url : ''
@@ -621,14 +659,13 @@ export function mountPlanner(root) {
   }
 
   function ingredientListMarkup(source) {
-    const rows = editorIngredients(source).map((ingredient,index) => {
+    return stack(ingredientSections(editorIngredients(source).map((ingredient,index) => {
       const quantity = ingredientQuantity(ingredient)
-      return `<li><div class="combined-ingredient">
-        <span class="combined-ingredient-name">${esc(ingredient.name)}${quantity ? `<span class="combined-meta">${esc(quantity)}</span>` : ''}</span>
+      return {group:ingredient.group,markup:`<li><div class="combined-ingredient">
+        <div class="combined-ingredient-name">${esc(ingredient.name)}${quantity ? `<span class="combined-meta">${esc(quantity)}</span>` : ''}${ingredient.preparation ? `<div class="combined-meta">${esc(ingredient.preparation)}</div>` : ''}</div>
         ${button('Modifier ' + ingredient.name,'edit-ingredient:' + index,{icon:'pencil',plain:true})}
-      </div></li>`
-    }).join('')
-    return rows ? `<ul class="combined-ingredients">${rows}</ul>` : ''
+      </div></li>`}
+    })))
   }
 
   function updateMarkdownDraft(source) {
@@ -663,6 +700,12 @@ export function mountPlanner(root) {
   }
 
   function writeMarkdownIngredient(line,ingredient) {
+    const metadata = editorIngredients().filter(entry => entry.line !== undefined).flatMap(entry => {
+      const source = entry.line === line ? ingredient : entry
+      if (!source) return []
+      const {pantry,group,preparation} = source
+      return [{pantry,group:group === entry.markdownGroup ? null : group,preparation}]
+    })
     const lines = editorMarkdown().split(/\r?\n/)
     if (ingredient) {
       lines[line] = '- ' + [ingredient.amount.trim(),ingredient.unit,ingredient.name].join(' | ')
@@ -670,6 +713,8 @@ export function mountPlanner(root) {
       lines.splice(line,1)
     }
     state.draftMarkdown = lines.join('\n')
+    state.ingredientOverrides = new Map(editorIngredients().filter(entry => entry.line !== undefined)
+      .map(({metadataKey},index) => [metadataKey,metadata[index]]))
   }
 
   function editor() {
@@ -678,7 +723,7 @@ export function mountPlanner(root) {
     const showMarkdownOptions = Boolean(state.markdownOptionsOpen)
     const writer = state.previewMarkdown
       ? `<div class="combined-markdown-preview combined-stack" aria-label="Aperçu de la préparation">${markdown(splitRecipeMarkdown(source).preparation) || meta('Aucune instruction.')}</div>`
-      : `<label>Markdown<textarea class="combined-code" rows="8" data-field="draftMarkdown" aria-describedby="combined-ingredient-syntax">${esc(source)}</textarea><small id="combined-ingredient-syntax" class="combined-meta">${ui('Ingrédients')} · <code>${ui('quantité | unité | ingrédient')}</code></small></label>`
+      : `<label>Markdown<textarea class="combined-code" rows="8" data-field="draftMarkdown" aria-describedby="combined-ingredient-syntax">${esc(source)}</textarea><small id="combined-ingredient-syntax" class="combined-meta">${ui('Ingrédients')} · <code>${ui('quantité | unité | ingrédient')}</code><br>${ui('Sous-section sous « ## Ingrédients »')} · <code>### Sauce</code></small></label>`
     const formats = [['Titre','heading','heading'],['Gras','bold','bold'],['Italique','italic','italic'],['Liste à puces','bullets','bullets'],['Liste numérotée','numbered','list-ordered'],['Lien','link','link'],['Citation','quote','quote'],['Code en ligne','code','file-text'],['Séparateur','rule','rule']]
     const tools = showMarkdownOptions ? `<div class="combined-format-toolbar" role="group" aria-label="Mise en forme Markdown">${state.previewMarkdown ? '' : formats.map(([label,key,symbol]) =>
       button(label,'format:' + key,{icon:symbol,plain:true})).join('')}${button(state.previewMarkdown ? 'Modifier le Markdown' : 'Aperçu du rendu','toggle-markdown',{icon:state.previewMarkdown ? 'file-text' : 'preview',pressed:state.previewMarkdown,extra:'combined-preview-toggle'})}</div>` : ''
@@ -706,6 +751,7 @@ export function mountPlanner(root) {
     if (!draft) return ''
     const { index, name, amount, unit } = draft
     const choices = units.includes(unit) || unit === '__custom__' ? units : [...units,unit]
+    const sections = [...new Set(editorIngredients().map(({group}) => group).filter(Boolean))]
     return `<dialog class="combined-ingredient-dialog" aria-labelledby="combined-ingredient-title" data-ingredient-popup>
       ${stack(row(button('Annuler','close-ingredient',{icon:'close',plain:true}) + `<h3 id="combined-ingredient-title">${ui(index === null ? 'Ajouter un ingrédient' : 'Modifier l’ingrédient')}</h3>`) + `
       <label>${ui('Ingrédient')}<input data-ingredient-part="name" value="${esc(name)}" placeholder="${ui('Ex. brocoli')}" required autofocus></label>
@@ -714,7 +760,9 @@ export function mountPlanner(root) {
         <label>${ui('Quantité')}<input data-ingredient-part="amount" value="${esc(amount)}" placeholder="Ex. ½"></label>
         <label>${ui('Unité')}<select data-ingredient-part="unit">${choices.map(choice => `<option value="${esc(choice)}" ${choice === unit ? 'selected' : ''}>${ui(choice || 'Sans unité')}</option>`).join('')}<option value="__custom__" ${unit === '__custom__' ? 'selected' : ''}>${ui('Autre unité…')}</option></select></label>
       </div>${unit === '__custom__' ? `<label>${ui('Nouvelle unité')}<input data-ingredient-part="customUnit" value="${esc(draft.customUnit)}" placeholder="${ui('Ex. branche')}" required></label>` : ''}
-      <label>${ui('Groupe')}<input data-ingredient-part="group" value="${esc(draft.group)}" placeholder="Ex. Sauce"></label>
+      <label>${ui('Section des ingrédients')}<input data-ingredient-part="group" list="combined-ingredient-sections" maxlength="250" value="${esc(draft.group)}" placeholder="${ui('Ex. Sauce')}"></label>
+      <datalist id="combined-ingredient-sections">${sections.map(section => `<option value="${esc(section)}"></option>`).join('')}</datalist>
+      <label>${ui('Instruction de préparation')}<input data-ingredient-part="preparation" maxlength="1000" value="${esc(draft.preparation)}" placeholder="${ui('Ex. haché finement')}"></label>
       <label class="combined-check-row"><input type="checkbox" data-ingredient-part="pantry" ${draft.pantry ? 'checked' : ''}>${ui('Article de garde-manger')}</label>` + row(
         (index === null ? '' : button('Retirer ' + name,'remove-ingredient',{icon:'delete',plain:true})) +
         button('Enregistrer l’ingrédient','save-ingredient',{icon:'save',primary:true,extra:'combined-dialog-save'}),true))}
@@ -779,9 +827,13 @@ export function mountPlanner(root) {
   function picker() {
     const item = currentRecipe()
     const ingredients = item.ingredients.map(([label,quantity,pantry],index) => `<label class="combined-line combined-check-row"><input type="checkbox" data-pick="${index}" ${state.picked.has(index) ? 'checked' : ''}><span class="combined-fill">${esc(label)}${pantry ? meta('Garde-manger') : ''}</span><small class="combined-meta">${esc(quantity)}</small></label>`).join('')
+    const selection = row(
+      button('Tout sélectionner','pick-all',{disabled:state.picked.size === item.ingredients.length}) +
+      button('Tout désélectionner','pick-none',{disabled:state.picked.size === 0}),
+    )
     return title('Ajouter à l’épicerie',item.name,{
       add:button('Ajouter (' + state.picked.size + ')','finish-pick',{icon:'plus',primary:true,disabled:state.picked.size === 0}),
-    }) + lines(ingredients)
+    }) + stack(selection + lines(ingredients))
   }
 
   function history() {
@@ -813,6 +865,27 @@ export function mountPlanner(root) {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',colour)
   }
 
+  function applyTheme() {
+    app.dataset.theme = {Clair:'light',Foncé:'dark'}[state.theme] ?? (systemDark.matches ? 'dark' : 'light')
+  }
+
+  function updateDialogViewport() {
+    app.style.setProperty('--dialog-viewport-top',visualViewport.offsetTop + 'px')
+    app.style.setProperty('--dialog-viewport-height',visualViewport.height + 'px')
+  }
+
+  function resizeDialogViewport() {
+    updateDialogViewport()
+    const dialog = layout.querySelector('.combined-ingredient-dialog[open]')
+    const field = document.activeElement
+    if (!dialog?.contains(field) || !field.matches('input, textarea, select')) return
+
+    const visible = dialog.getBoundingClientRect()
+    const control = field.getBoundingClientRect()
+    if (control.top < visible.top) dialog.scrollTop += control.top - visible.top - 12
+    else if (control.bottom > visible.bottom) dialog.scrollTop += control.bottom - visible.bottom + 12
+  }
+
   function render() {
     const previousMain = layout.querySelector('.combined-main')
     const scrollTop = layout.dataset.page === view.value ? previousMain?.scrollTop : 0
@@ -824,7 +897,7 @@ export function mountPlanner(root) {
     document.documentElement.lang = locale()
     document.title = t('À table') + ' · ' + t('Planificateur')
     layout.dataset.page = active
-    app.style.colorScheme = { Clair:'light', Foncé:'dark' }[state.theme] || ''
+    applyTheme()
     applyAccent()
     layout.innerHTML = `<header class="combined-header"><span class="combined-brand">${icon('utensils')} ${ui('À table')}</span>${go('Paramètres','settings',{icon:'settings',pressed:active === 'settings'})}</header>
     <div class="combined-main">${screens[active]()}${mealPlannerPopup()}${weekPicker()}${state.note ? `<p class="combined-status" role="status">${ui(state.note)}</p>` : ''}</div>
@@ -1244,19 +1317,6 @@ export function mountPlanner(root) {
     if (action === 'retry-load') return void boot()
     if (action === 'retry-sync') return void sync?.retry()
     if (action === 'print-week') return window.print()
-    if (action === 'copy-week') {
-      const source = plan(state.week - 7)
-      if (!source.some(entries => Object.keys(entries).length)) { state.note = 'Aucun repas dans la semaine précédente.'; return render() }
-      const target = plan()
-      if (target.some(entries => Object.keys(entries).length) && !window.confirm(t('Remplacer les repas de cette semaine?'))) return
-      source.forEach((entries,index) => {
-        for (const type of types) {
-          if (entries[type]) target[index][type] = {...entries[type],status:'PLANNED'}
-          else delete target[index][type]
-        }
-      })
-      return render()
-    }
     if (action === 'go') return navigate(value)
     if (action === 'go-back') return goBack()
     if (action === 'open-planner') return openSelectedPlanner()
@@ -1397,6 +1457,12 @@ export function mountPlanner(root) {
       selectIngredients()
       return navigate('pick')
     }
+    if (action === 'pick-all' || action === 'pick-none') {
+      const selectAll = action === 'pick-all'
+      state.picked = new Set(selectAll ? currentRecipe().ingredients.keys() : [])
+      render()
+      return layout.querySelector(selectAll ? '[data-act="pick-none"]' : '[data-act="pick-all"]')?.focus()
+    }
     if (action === 'finish-pick') {
       const list = groceryItems()
       for (const index of state.picked) {
@@ -1496,7 +1562,7 @@ export function mountPlanner(root) {
     }
     if (action === 'close-ingredient') return closeIngredient(state.ingredientEdit.index)
     if (action === 'save-ingredient') {
-      const {index,name,amount,unit,customUnit,pantry,line,manualIndex,group} = state.ingredientEdit
+      const {index,name,amount,unit,customUnit,pantry,line,manualIndex,group,preparation} = state.ingredientEdit
       if (!name.trim()) {
         const field = layout.querySelector('[data-ingredient-part="name"]')
         field.value = ''
@@ -1514,10 +1580,8 @@ export function mountPlanner(root) {
         selectedUnit = units.find(option => option.toLocaleLowerCase('fr-CA') === customUnit.trim().toLocaleLowerCase('fr-CA')) || customUnit.trim()
         if (!units.includes(selectedUnit)) units.push(selectedUnit)
       }
-      const ingredient = {name:name.trim(),amount,unit:selectedUnit,pantry,group:group?.trim() || null}
+      const ingredient = {name:name.trim(),amount,unit:selectedUnit,pantry,group:group?.trim() || null,preparation:preparation?.trim() || null}
       if (line !== undefined) {
-        state.ingredientOverrides ??= new Map()
-        state.ingredientOverrides.set(normalize(ingredient.name),{pantry:ingredient.pantry,group:ingredient.group})
         writeMarkdownIngredient(line,ingredient)
         return closeIngredient(index)
       }
@@ -1554,8 +1618,8 @@ export function mountPlanner(root) {
         saveCookingChecklist()
       }
       item.markdown = source
-      item.ingredients = ingredients.filter(({name}) => name.trim()).map(({name,amount,unit,pantry,line,group}) =>
-        [name.trim(),ingredientQuantity({amount,unit}),pantry,line !== undefined,group])
+      item.ingredients = ingredients.filter(({name}) => name.trim()).map(({name,amount,unit,pantry,line,group,preparation}) =>
+        [name.trim(),ingredientQuantity({amount,unit}),pantry,line !== undefined,group,preparation])
       saveRecipeChip('types')
       saveRecipeChip('tags')
       const chips = draftRecipeChips()
@@ -1606,6 +1670,12 @@ export function mountPlanner(root) {
 
   listen(root,'change', event => {
     const target = event.target
+    if (target.dataset.field === 'theme') {
+      state.theme = target.value
+      applyTheme()
+      sync?.schedule()
+      return
+    }
     if (target.dataset.field === 'weekStartDay') {
       const current = state.week === todayWeek()
       const monday = startOfWeek(state.week + 6,1)
@@ -1655,7 +1725,7 @@ export function mountPlanner(root) {
       render()
       layout.querySelector('[data-pick="' + index + '"]')?.focus({preventScroll:true})
     }
-    if (['theme','language'].includes(target.dataset.field)) render()
+    if (target.dataset.field === 'language') render()
   })
 
   document.fonts?.load('24px "Material Symbols Rounded"').then(fonts => {
@@ -1669,6 +1739,13 @@ export function mountPlanner(root) {
     if (viewingCurrentWeek) setPlannerWeek(todayWeek())
     render()
   })
+  listen(systemDark,'change',applyTheme)
+  if (visualViewport) {
+    listen(visualViewport,'resize',resizeDialogViewport)
+    listen(visualViewport,'scroll',updateDialogViewport)
+    updateDialogViewport()
+  }
+  applyTheme()
   void boot()
   return () => {
     lifecycle.abort()

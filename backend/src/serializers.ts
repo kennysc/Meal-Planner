@@ -48,6 +48,7 @@ export function serializeRecipe(recipe: any) {
         ingredientId: recipeIngredient.ingredientId,
         name: recipeIngredient.ingredient.name,
         quantityText: recipeIngredient.quantityText,
+        preparation: recipeIngredient.preparation,
         group: recipeIngredient.group,
         isPantryStaple: recipeIngredient.isPantryStaple,
       })) ?? [],

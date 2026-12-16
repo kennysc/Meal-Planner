@@ -120,6 +120,7 @@ model RecipeIngredient {
   recipeId      String
   ingredientId  String
   quantityText  String     @default("")
+  preparation   String?
   group         String?
   sortOrder     Int        @default(0)
   isPantryStaple Boolean   @default(false)

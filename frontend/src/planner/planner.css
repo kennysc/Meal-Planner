@@ -1,19 +1,19 @@
 #mp-combined .combined-stage { padding: 12px 0; }
 #mp-combined .combined-app {
   --seed: #365e43;
-  --ink: light-dark(color-mix(in srgb,#181818 88%,var(--seed)),color-mix(in srgb,#f7f7f7 90%,var(--seed)));
-  --quiet: light-dark(color-mix(in srgb,#555 82%,var(--seed)),color-mix(in srgb,#ddd 84%,var(--seed)));
-  --paper: light-dark(color-mix(in srgb,#fff 95%,var(--seed)),color-mix(in srgb,#161616 83%,var(--seed)));
-  --surface: light-dark(color-mix(in srgb,#fff 90%,var(--seed)),color-mix(in srgb,#242424 79%,var(--seed)));
-  --line: light-dark(color-mix(in srgb,#dedede 81%,var(--seed)),color-mix(in srgb,#545454 69%,var(--seed)));
-  --tint: light-dark(color-mix(in srgb,#fff 74%,var(--seed)),color-mix(in srgb,#222 66%,var(--seed)));
-  --accent: light-dark(color-mix(in srgb,#000 57%,var(--seed)),color-mix(in srgb,#fff 62%,var(--seed)));
-  --on-accent: light-dark(#fff,#171717);
+  --ink: color-mix(in srgb,#181818 88%,var(--seed));
+  --quiet: color-mix(in srgb,#555 82%,var(--seed));
+  --paper: color-mix(in srgb,#fff 95%,var(--seed));
+  --surface: color-mix(in srgb,#fff 90%,var(--seed));
+  --line: color-mix(in srgb,#dedede 81%,var(--seed));
+  --tint: color-mix(in srgb,#fff 74%,var(--seed));
+  --accent: color-mix(in srgb,#000 57%,var(--seed));
+  --on-accent: #fff;
   --warm: var(--tint);
   --warm-text: var(--ink);
-  --sheet: light-dark(#fff,var(--surface));
+  --sheet: #fff;
   container: mealapp / inline-size;
-  color-scheme: light dark;
+  color-scheme: only light;
   color:var(--ink);
   background:var(--paper);
   border:1px solid var(--line);
@@ -24,6 +24,19 @@
   max-width:var(--frame, 760px);
   font:400 var(--text-size,14px)/1.4 Roboto,system-ui,sans-serif;
 }
+#mp-combined .combined-app[data-theme="dark"] {
+  --ink: color-mix(in srgb,#f7f7f7 90%,var(--seed));
+  --quiet: color-mix(in srgb,#ddd 84%,var(--seed));
+  --paper: color-mix(in srgb,#161616 83%,var(--seed));
+  --surface: color-mix(in srgb,#242424 79%,var(--seed));
+  --line: color-mix(in srgb,#545454 69%,var(--seed));
+  --tint: color-mix(in srgb,#222 66%,var(--seed));
+  --accent: color-mix(in srgb,#fff 62%,var(--seed));
+  --on-accent: #171717;
+  --sheet: var(--surface);
+  color-scheme: only dark;
+}
+#mp-combined :is(.combined-app,.combined-main,.combined-ingredient-dialog) { touch-action:pan-x pan-y; }
 #mp-combined[data-device="phone"] { --frame:390px; }
 #mp-combined[data-device="desktop"] { --frame:100%; }
 #mp-combined .combined-app * { box-sizing:border-box; }
@@ -133,12 +146,29 @@
 #mp-combined .combined-grocery-aside { display:none; }
 #mp-combined .combined-grocery-inline { padding:7px; background:var(--paper); }
 #mp-combined .combined-app .combined-ingredients { padding-inline-start:17px; }
-#mp-combined .combined-ingredients li + li { margin-block-start:0; }
+#mp-combined .combined-ingredient-section-title { margin:0 0 4px; font-size:1em; overflow-wrap:anywhere; }
+#mp-combined .combined-editor .combined-ingredients li + li { margin-block-start:0; }
 #mp-combined .combined-ingredient { display:flex; align-items:center; justify-content:space-between; gap:6px; }
 #mp-combined .combined-ingredient-name { min-width:0; overflow-wrap:anywhere; }
-#mp-combined .combined-ingredient .combined-meta { margin-inline-start:5px; white-space:nowrap; }
+#mp-combined .combined-ingredient-name > span { margin-inline-start:5px; white-space:nowrap; }
 #mp-combined .combined-app .combined-ingredient .combined-icon-button { flex:none; border-color:transparent; }
-#mp-combined .combined-ingredient-dialog { width:min(335px,calc(100% - 24px)); margin:auto; padding:14px; border:1px solid var(--line); border-radius:20px; background:var(--surface); color:var(--ink); }
+#mp-combined .combined-ingredient-dialog {
+  --dialog-inset: max(12px,env(safe-area-inset-top),env(safe-area-inset-bottom));
+  position:fixed;
+  inset:calc(var(--dialog-viewport-top,0px) + var(--dialog-viewport-height,100dvh) / 2) 0 auto;
+  transform:translateY(-50%);
+  box-sizing:border-box;
+  width:min(335px,calc(100% - 24px));
+  max-height:calc(var(--dialog-viewport-height,100dvh) - 2 * var(--dialog-inset));
+  margin:0 auto;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:14px;
+  border:1px solid var(--line);
+  border-radius:20px;
+  background:var(--surface);
+  color:var(--ink);
+}
 #mp-combined .combined-ingredient-dialog::backdrop { background:color-mix(in srgb,var(--ink) 30%,transparent); }
 #mp-combined .combined-dialog-save { margin-inline-start:auto; }
 #mp-combined .combined-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.94em; }
