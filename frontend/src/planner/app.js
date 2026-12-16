@@ -1,4 +1,4 @@
-import { createSync, loadWorkspace, makeId, readOfflineCopy } from './workspace.js'
+import { applyChanges, createSync, loadWorkspace, makeId, readOfflineCopy, readQueuedChanges, workspaceData } from './workspace.js'
 import { recipePrompt, translate } from './i18n.js'
 
 export function mountPlanner(root) {
@@ -11,6 +11,7 @@ export function mountPlanner(root) {
   const listen = (target,event,callback,options = {}) => target.addEventListener(event,callback,{...options,signal:lifecycle.signal})
   let sync
   let offlineCopy
+  let syncConflicts = []
   let loadingWorkspace = false
   const view = { value: 'today' }
   const days = ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche']
@@ -167,7 +168,7 @@ export function mountPlanner(root) {
     for (const [day,entries] of mealsByDate) for (const [type,entry] of Object.entries(entries)) {
       const date = isoDay(day)
       const meal = {kind:entry.kind,recipeId:recipes[entry.recipe]?.id,name:entry.name,note:entry.note,leftover:entry.leftover,url:entry.url,status:entry.status}
-      meals.set(date + ':' + type,{date,type:mealTypeCodes[type],meal})
+      meals.set(date + ':' + mealTypeCodes[type],{date,type:mealTypeCodes[type],meal})
     }
     const groceries = new Map()
     for (const [week,items] of groceriesByWeek) for (const {id,name,quantity,aisle,done,ingredientId,recipeId} of items) {
@@ -261,9 +262,66 @@ export function mountPlanner(root) {
   }
 
   function showSync(kind,message = '') {
+    if (kind === 'conflict') {
+      if (syncConflicts.length !== message.length || syncConflicts.some((entry,index) => entry.stamp !== message[index].stamp)) {
+        syncConflicts = message
+        render()
+      }
+      status.innerHTML = button('Vérifier les conflits','retry-sync')
+      return
+    }
+    if (kind === 'offline' && !offlineCopy) {
+      offlineCopy = {}
+      render()
+    }
+    if (kind === 'saved' && message) {
+      const page = activePage && {...activePage,week:state.week,planTarget:state.planTarget}
+      if (page) rememberPage()
+      offlineCopy = null
+      syncConflicts = []
+      hydrate(message)
+      if (page) restorePage(page)
+      else showPage(view.value)
+    }
     status.dataset.state = kind
     status.innerHTML = kind === 'error' ? '<span>' + ui('Enregistrement échoué. ' + message) + '</span>' + button('Réessayer','retry-sync',{icon:'retry',plain:true}) :
+      kind === 'storage' ? '<span>' + ui('Impossible de conserver les modifications sur cet appareil.') + '</span>' :
       kind === 'saving' ? '<span>' + ui('Enregistrement…') + '</span>' : ''
+  }
+
+  function conflictDialog() {
+    if (!syncConflicts.length) return ''
+    const labels = {recipes:'Recette',meals:'Repas',groceries:'Article',groceryChecks:'Article',preferences:'Préférences'}
+    const describe = (value,kind) => {
+      if (value === null) return ui('Supprimé')
+      if (kind === 'groceryChecks') return ui(value ? 'Coché' : 'Non coché')
+      if (kind === 'meals') return esc([value.name,value.note].filter(Boolean).join(' · '))
+      if (kind === 'recipes') return esc([value.name,value.markdown || value.notes].filter(Boolean).join(' · ').slice(0,240))
+      return esc(Object.values(value).flat().join(' · '))
+    }
+    return `<dialog class="combined-ingredient-dialog" data-sync-conflict aria-labelledby="sync-conflict-title">${stack(
+      `<h3 id="sync-conflict-title">${ui('Conflit de synchronisation')}</h3><p>${ui('Ces éléments ont changé ici et sur le serveur. Choisissez la version à garder pour ces éléments.')}</p>` +
+      `<ul>${syncConflicts.map(({kind,name,current,local}) => `<li>${ui(labels[kind])}${name ? ' · ' + esc(name) : ''}
+        <br><strong>${ui('Ma version')}</strong> · ${describe(local,kind)}
+        <br><strong>${ui('Version du serveur')}</strong> · ${describe(current,kind)}</li>`).join('')}</ul>` +
+      row(button('Garder le serveur','resolve-sync:server') + button('Garder mes modifications','resolve-sync:local',{primary:true}),true)
+    )}</dialog>`
+  }
+
+  async function startWorkspace(data,offline) {
+    hydrate(data)
+    const confirmed = snapshot()
+    const queued = await readQueuedChanges()
+    if (lifecycle.signal.aborted) return
+    if (queued.length) hydrate(workspaceData(applyChanges(confirmed,queued.map(entry => entry.patch))))
+    sync = createSync(confirmed,snapshot,showSync,lifecycle.signal,offline)
+    const page = activePage ?? window.history.state?.mealPlannerPage
+    if (page) restorePage(page)
+    else if (offline) showPage('groceries')
+    else {
+      render()
+      revealPlannerDate(todayDate)
+    }
   }
 
   async function boot() {
@@ -276,26 +334,14 @@ export function mountPlanner(root) {
       const signal = copy ? AbortSignal.any([lifecycle.signal,AbortSignal.timeout(4000)]) : lifecycle.signal
       const data = await loadWorkspace(signal)
       if (lifecycle.signal.aborted) return
-      const wasOffline = Boolean(offlineCopy)
       offlineCopy = null
-      hydrate(data)
-      sync = createSync(snapshot(),snapshot,showSync,lifecycle.signal)
-      const page = activePage ?? window.history.state?.mealPlannerPage
-      if (page) restorePage(page)
-      else if (wasOffline) showPage('groceries')
-      else {
-        render()
-        revealPlannerDate(todayDate)
-      }
+      await startWorkspace(data,false)
     } catch (error) {
       if (lifecycle.signal.aborted) return
       if (copy && (!error.status || error.status >= 500 || error.status === 408)) {
         if (!offlineCopy) {
           offlineCopy = copy
-          hydrate(copy.data)
-          const page = window.history.state?.mealPlannerPage
-          if (page) restorePage(page)
-          else showPage('groceries')
+          await startWorkspace(copy.data,true)
         }
         return
       }
@@ -580,14 +626,12 @@ export function mountPlanner(root) {
         if (!name(meal)) return `<div class="combined-box combined-meal-drop-slot" data-meal-drop="${index}:${type}" aria-label="${ui('Déplacer le repas · ' + date + ' · ' + t(type))}"><strong>${ui(type)}</strong></div>`
         const label = name(meal)
         const detail = meal.kind === 'RESTAURANT' && meal.name ? t(type) + ' · ' + t('Restaurant') : t(type)
-        const action = meal.kind && offlineCopy
-          ? `<div class="combined-fill"><strong>${esc(label)}</strong><br><span class="combined-meta">${esc(detail)}</span></div>`
-          : meal.kind
+        const action = meal.kind
           ? tile('Modifier ' + label,'open-text-meal:' + index + ':' + type,label,detail,true)
           : tile('Ouvrir la recette · ' + label,'recipe:' + meal.recipe,label,detail,true)
         return `<section class="combined-box combined-tile" data-hold-meal="${index}:${type}" data-meal-drop="${index}:${type}">${stack(row(action,true) + note(meal.note))}</section>`
       }).join('')
-      const add = !offlineCopy && displayed.length < types.length ? button('Ajouter un repas le ' + date,'plan-meal:' + index,{icon:'plus',plain:true}) : ''
+      const add = displayed.length < types.length ? button('Ajouter un repas le ' + date,'plan-meal:' + index,{icon:'plus',plain:true}) : ''
       return `<section class="combined-agenda-day ${current ? 'combined-current-day' : ''}" data-planner-date="${state.week + index}" ${current ? 'aria-current="date"' : ''} ${!displayed.length ? `data-empty-meal-day="${index}"` : ''}>
         <header><div>${current ? '<span class="combined-today-label">' + ui('Aujourd’hui') + '</span>' : ''}<h3>${esc(date)}</h3></div>${add}</header>
         ${cards}
@@ -704,7 +748,7 @@ export function mountPlanner(root) {
     const choosing = Boolean(state.planTarget)
     return matchesList.length ? lines(matchesList.map(({recipe,index}) => `<div class="combined-recipe-row">
       ${tile((choosing ? 'Planifier ' : 'Ouvrir ') + recipe.name,(choosing ? 'select-plan-recipe:' : 'recipe:') + index,recipe.name,[...recipe.types.map(t),...recipe.tags,recipe.count + ' ' + t(recipe.count === 1 ? 'utilisation' : 'utilisations')].join(' · '))}
-      ${choosing || offlineCopy ? '' : button('Planifier ' + recipe.name,'schedule-recipe:' + index,{icon:'calendar-days',plain:true})}
+      ${choosing ? '' : button('Planifier ' + recipe.name,'schedule-recipe:' + index,{icon:'calendar-days',plain:true})}
     </div>`).join('')) : meta('Aucune recette trouvée.')
   }
 
@@ -715,7 +759,7 @@ export function mountPlanner(root) {
     const chat = new URL('https://chatgpt.com/')
     chat.searchParams.set('q',recipePrompt(locale()))
     const chatLink = `<a class="combined-chat-link" href="${esc(chat.href)}" target="_blank" rel="noopener noreferrer">${ui('Ouvrir ChatGPT')}</a>`
-    return title('Recettes',planning,offlineCopy ? {} : {context:chatLink,add:button('Nouvelle recette','new-recipe',{icon:'plus',primary:true})}) + stack(
+    return title('Recettes',planning,{context:chatLink,add:button('Nouvelle recette','new-recipe',{icon:'plus',primary:true})}) + stack(
       `<div class="combined-filters"><div class="combined-search">${input('Rechercher','query',state.query,'Nom, type ou ingrédient')}</div>` +
       dropdown('Type','typeFilter',['Tous les types',...filters],state.typeFilter) +
       dropdown('Trier par','sort',['Nom','Type','Dernière utilisation'],state.sort) + '</div>' +
@@ -760,15 +804,15 @@ export function mountPlanner(root) {
   function recipe() {
     const item = currentRecipe()
     const parsed = splitRecipeMarkdown(item.markdown)
-    const ingredients = box(stack(item.ingredients.length ? row(heading('Ingrédients') + (offlineCopy ? '' : button('Ajouter les ingrédients à l’épicerie','start-pick',{icon:'ingredientList',plain:true})),true) +
+    const ingredients = box(stack(item.ingredients.length ? row(heading('Ingrédients') + button('Ajouter les ingrédients à l’épicerie','start-pick',{icon:'ingredientList',plain:true}),true) +
       ingredientSections(item.ingredients.map(([label,amount,,,group,preparation]) => ({
         group,markup:`<li>${ingredientText(label,amount,preparation)}</li>`,
       }))) :
       heading('Ingrédients') + meta('Aucun ingrédient renseigné.')))
-    const instructions = box(stack(markdown(parsed.preparation,offlineCopy ? undefined : state.checkedSteps.get(state.recipe) ?? new Set()) || heading('Préparation') + meta('Aucune instruction renseignée.')))
+    const instructions = box(stack(markdown(parsed.preparation,state.checkedSteps.get(state.recipe) ?? new Set()) || heading('Préparation') + meta('Aucune instruction renseignée.')))
     const url = /^(https?):\/\/[^\s]+$/i.test(item.url) ? item.url : ''
     return title(item.name,'',{literal:true,
-      context:offlineCopy ? '' : button('Favori','favorite-recipe',{icon:'favorite',plain:true,pressed:item.favorite}) + button('Modifier','edit-recipe',{icon:'pencil',plain:true}) + button('Planifier ' + item.name,'schedule-recipe:' + state.recipe,{icon:'calendar-days',primary:true}),
+      context:button('Favori','favorite-recipe',{icon:'favorite',plain:true,pressed:item.favorite}) + button('Modifier','edit-recipe',{icon:'pencil',plain:true}) + button('Planifier ' + item.name,'schedule-recipe:' + state.recipe,{icon:'calendar-days',primary:true}),
     }) +
       stack(recipeDetailsMarkup(parsed.details,item.yield) + recipeChips(item) + stats(item) + (item.notes ? note(item.notes) : '') + (url ? '<p><a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + ui('Recette originale') + '</a></p>' : '') + split(ingredients,instructions))
   }
@@ -954,16 +998,14 @@ export function mountPlanner(root) {
 
   function groceries() {
     const list = groceryItems()
-    const selected = offlineCopy ? null : list[state.grocery]
+    const selected = list[state.grocery]
     const uses = selected ? usedBy(selected.name) : []
     const detail = selected ? box(stack(row(`<h3 class="combined-fill">${esc(selected.name)}</h3>` +
       button('Modifier la quantité de ' + selected.name,'edit-grocery:' + state.grocery,{icon:'pencil',plain:true}) +
       button('Supprimer ' + selected.name,'delete-grocery:' + state.grocery,{icon:'delete',plain:true})) +
       meta('Recettes de la semaine') + (uses.length ?
       uses.map(({item,index,recipeIndex}) => tile('Lire ' + item.name,'recipe:' + recipeIndex,item.name,dayCaption(index))).join('') : meta('Aucune recette liée cette semaine.'))),'combined-tint') : ''
-    const itemLine = (item,index) => offlineCopy
-      ? `<div class="combined-line">${row(`<span class="combined-fill">${esc(item.name)}</span><span class="combined-meta">${esc(item.quantity)}</span>`)}</div>`
-      : `<div class="combined-line" ${item.done ? '' : `data-grocery-drag="${index}"`}>
+    const itemLine = (item,index) => `<div class="combined-line" ${item.done ? '' : `data-grocery-drag="${index}"`}>
       <label class="combined-check"><input type="checkbox" data-grocery="${index}" aria-label="${item.done ? 'Décocher ' : 'Cocher '}${esc(item.name)}" ${item.done ? 'checked' : ''}></label>
       ${button(item.name,'tick-grocery:' + index,{literal:true,hint:(item.done ? 'Décocher ' : 'Cocher ') + item.name,plain:true,extra:'combined-fill combined-item-name',trailing:item.quantity})}
       ${button('Détails de ' + item.name,'grocery:' + index,{icon:'info',plain:true,pressed:state.grocery === index})}
@@ -976,7 +1018,7 @@ export function mountPlanner(root) {
     const weekSelect = savedWeeks.length > 1 ? `<label>${ui('Semaine')}<select data-offline-grocery-week>
       ${savedWeeks.map(week => `<option value="${week}" ${week === groceryWeek() ? 'selected' : ''}>${esc(range(startOfWeek(week)))}</option>`).join('')}
     </select></label>` : ''
-    const shopping = stack(weekSelect + (offlineCopy ? '' : '<div class="combined-new-section" data-drop-new>' + ui('Nouvelle section') + '</div>') + sections +
+    const shopping = stack(weekSelect + ('<div class="combined-new-section" data-drop-new>' + ui('Nouvelle section') + '</div>') + sections +
       `<details data-checked-groceries ${state.checkedGroceriesOpen ? 'open' : ''}><summary>${ui('Articles cochés')} (${list.filter(item => item.done).length})</summary>${lines(list.map((item,index) => item.done ? itemLine(item,index) : '').join(''))}</details>`)
     const newSection = state.groceryEditor === 'section'
     const editingItem = state.groceryEditor === 'edit'
@@ -990,7 +1032,7 @@ export function mountPlanner(root) {
       row(button(newSection ? 'Enregistrer la section' : 'Enregistrer l’article',newSection ? 'save-grocery-section' : 'save-grocery',{icon:'save',primary:true,extra:'combined-dialog-save'}),true)
     )}</dialog>` : ''
     return title('Épicerie',list.filter(item => !item.done).length + ' ' + t('articles à prendre'),{
-      add:offlineCopy ? '' : button('Ajouter un article','add-grocery',{icon:'plus',primary:true}),
+      add:button('Ajouter un article','add-grocery',{icon:'plus',primary:true}),
     }) +
       (detail ? split(shopping,`<div class="combined-grocery-aside">${detail}</div>`) : shopping) + popup
   }
@@ -1083,12 +1125,15 @@ export function mountPlanner(root) {
     document.title = t('À table') + ' · ' + t('Planificateur')
     layout.dataset.page = active
     applyAppearance()
-    const offlineMessage = offlineCopy ? `<p class="combined-note" role="status">${ui('Hors ligne · Copie en lecture seule')}<br>
-      ${ui('Dernière synchronisation')} · ${esc(new Intl.DateTimeFormat(locale(),{dateStyle:'medium',timeStyle:'short'}).format(offlineCopy.savedAt))}</p>` : ''
+    const lastSync = Number.isFinite(offlineCopy?.savedAt) ? '<br>' + ui('Dernière synchronisation') + ' · ' +
+      esc(new Intl.DateTimeFormat(locale(),{dateStyle:'medium',timeStyle:'short'}).format(offlineCopy.savedAt)) : ''
+    const offlineMessage = offlineCopy ? `<p class="combined-note" role="status">${ui('Hors ligne · Synchronisation au retour du réseau')}${lastSync}</p>` : ''
     const tabs = offlineCopy?.shoppingOnly ? [['Épicerie','groceries','shopping-basket']] :
       [['Planifier','today','calendar-days'],['Recettes','library','book-open'],['Épicerie','groceries','shopping-basket']]
-    layout.innerHTML = `<header class="combined-header"><span class="combined-brand">${icon('utensils')} ${ui('À table')}</span>${offlineCopy ? button('Réessayer','retry-load',{icon:'retry'}) : go('Paramètres','settings',{icon:'settings',pressed:active === 'settings'})}</header>
-    <div class="combined-main">${offlineMessage}${screens[active]()}${mealPlannerPopup()}${weekPicker()}${state.note ? `<p class="combined-status" role="status">${ui(state.note)}</p>` : ''}</div>
+    const headerActions = (offlineCopy ? button('Réessayer','retry-load',{icon:'retry'}) : '') +
+      (offlineCopy?.shoppingOnly ? '' : go('Paramètres','settings',{icon:'settings',pressed:active === 'settings'}))
+    layout.innerHTML = `<header class="combined-header"><span class="combined-brand">${icon('utensils')} ${ui('À table')}</span>${row(headerActions)}</header>
+    <div class="combined-main">${offlineMessage}${screens[active]()}${mealPlannerPopup()}${weekPicker()}${conflictDialog()}${state.note ? `<p class="combined-status" role="status">${ui(state.note)}</p>` : ''}</div>
     <nav class="combined-nav" aria-label="${ui('Navigation principale')}">${tabs.map(([label,key,symbol]) =>
       button(label,key === 'today' ? 'open-planner' : 'go:' + key,{icon:symbol,plain:true,pressed:navTrack[active] === key})).join('')}</nav>`
     layout.querySelector('.combined-main').scrollTop = scrollTop ?? 0
@@ -1099,6 +1144,7 @@ export function mountPlanner(root) {
     const planDialog = layout.querySelector('[data-plan-popup]')
     const pickerDialog = layout.querySelector('[data-week-picker]')
     const replacementDialog = layout.querySelector('[data-recipe-replacement]')
+    const conflict = layout.querySelector('[data-sync-conflict]')
     if (ingredientDialog) {
       ingredientDialog.addEventListener('cancel',event => { event.preventDefault(); closeIngredient(state.ingredientEdit.index) })
       ingredientDialog.showModal()
@@ -1118,6 +1164,10 @@ export function mountPlanner(root) {
     if (replacementDialog) {
       replacementDialog.addEventListener('cancel',event => { event.preventDefault(); renameRecipe() })
       replacementDialog.showModal()
+    }
+    if (conflict) {
+      conflict.addEventListener('cancel',event => { event.preventDefault(); syncConflicts = []; render() })
+      conflict.showModal()
     }
     sync?.schedule()
   }
@@ -1174,13 +1224,11 @@ export function mountPlanner(root) {
     const needsRecipe = ['recipe','pick'].includes(page.key) || (page.key === 'editor' && !page.creating)
     let key = needsRecipe && index < 0 ? 'library' : page.key
     if (key === 'pick' && !recipes[index].ingredients.length) key = 'recipe'
-    if (offlineCopy?.shoppingOnly || (offlineCopy && key === 'settings')) key = 'groceries'
-    if (offlineCopy && key === 'editor') key = page.creating ? 'library' : 'recipe'
-    if (offlineCopy && key === 'pick') key = 'recipe'
+    if (offlineCopy?.shoppingOnly) key = 'groceries'
     activePage = {...page,key}
     if (index >= 0) state.recipe = index
     setPlannerWeek(startOfWeek(page.week))
-    state.planTarget = offlineCopy ? null : page.planTarget
+    state.planTarget = offlineCopy?.shoppingOnly ? null : page.planTarget
     if (key === 'editor') {
       resetEditor(page.creating)
       if (memory?.draft) Object.assign(state,memory.draft)
@@ -1229,7 +1277,7 @@ export function mountPlanner(root) {
   function setPlannerWeek(week) {
     const changed = week !== state.week
     state.week = week
-    if (changed && !offlineCopy) {
+    if (changed) {
       state.checkedSteps.clear()
       saveCookingChecklist()
     }
@@ -1437,7 +1485,7 @@ export function mountPlanner(root) {
   }
 
   function startHold(target,x,y,id) {
-    if (offlineCopy || held || target.closest('[data-act^="grocery:"]')) return
+    if (held || target.closest('[data-act^="grocery:"]')) return
     const source = target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal],[data-act="week-date:planner"]')
     if (!source) return
     let kind = 'week'
@@ -1646,7 +1694,6 @@ export function mountPlanner(root) {
     if (event.target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal],[data-act="week-date:planner"]')) event.preventDefault()
   })
   listen(root,'keydown',event => {
-    if (offlineCopy) return
     if (event.key === 'Escape' && held) endHold(held.id)
     const field = event.target.dataset.field
     if (event.key === 'Enter' && ['recipeTagInput','recipeTypeInput'].includes(field)) {
@@ -1674,8 +1721,14 @@ export function mountPlanner(root) {
     if (!control) return
     const [action,value,extra] = control.dataset.act.split(':')
     state.note = ''
-    if (action === 'retry-load') return void boot()
+    if (action === 'retry-load') return void (sync ? sync.retry() : boot())
     if (action === 'retry-sync') return void sync?.retry()
+    if (action === 'resolve-sync') {
+      const conflicts = syncConflicts
+      syncConflicts = []
+      render()
+      return void sync.resolve(conflicts,value === 'local')
+    }
     if (action === 'print-week') return window.print()
     if (action === 'go') return navigate(value)
     if (action === 'open-planner') return openSelectedPlanner()
@@ -2108,7 +2161,7 @@ export function mountPlanner(root) {
     render()
   })
   listen(systemDark,'change',applyAppearance)
-  listen(window,'online',() => { if (offlineCopy) void boot() })
+  listen(window,'online',() => { if (sync) void sync.retry() })
   if (visualViewport) {
     listen(visualViewport,'resize',resizeDialogViewport)
     listen(visualViewport,'scroll',updateDialogViewport)

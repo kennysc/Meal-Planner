@@ -11,7 +11,7 @@ import { plannerRouter } from './planner.js'
 
 const app = express()
 
-if (process.env.NODE_ENV !== 'production') app.use(cors())
+if (process.env.NODE_ENV !== 'production') app.use(cors({exposedHeaders:['X-Workspace-Revision']}))
 app.use(express.json({ limit: '512kb' }))
 app.use('/api/planner', plannerRouter)
 
@@ -664,7 +664,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
     return
   }
   if (error instanceof Error && 'status' in error && error.status === 409) {
-    res.status(409).json({ message: error.message })
+    res.status(409).json({ message: error.message, code: 'code' in error ? error.code : undefined })
     return
   }
 

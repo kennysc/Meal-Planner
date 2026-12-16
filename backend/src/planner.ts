@@ -1,4 +1,5 @@
 import { MealKind, MealStatus, MealType, Prisma, ShoppingSection } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
 import { orderedDays } from './constants.js'
@@ -55,18 +56,18 @@ const mealInput = z.object({
     name: z.string().trim().max(250),
   }).refine(meal => meal.kind !== MealKind.CUSTOM || meal.name.length > 0, { path: ['name'] })]).nullable(),
 })
-const groceryInput = z.object({
-  id,
-  week: dateKey,
-  item: z.object({
-    name: label,
-    quantity: z.string().max(250),
-    aisle: label,
-    done: z.boolean(),
-    ingredientId: id.optional(),
-    recipeId: id.optional(),
-  }).nullable(),
+const groceryDetails = z.object({
+  name: label,
+  quantity: z.string().max(250),
+  aisle: label,
+  done: z.boolean(),
+  ingredientId: id.optional(),
+  recipeId: id.optional(),
 })
+const groceryInput = z.union([
+  z.object({id,week:dateKey,create:z.literal(false),item:groceryDetails.partial()}),
+  z.object({id,week:dateKey,create:z.literal(true).optional(),item:groceryDetails.nullable()}),
+])
 const preference = z.union([
   z.object({key:z.literal('settings'),value:z.object({
     weekStartDay:z.enum(['Samedi','Dimanche','Lundi']).optional(),
@@ -81,12 +82,15 @@ const preference = z.union([
   z.object({key:z.string().regex(/^catalog:.+$/u).max(300),value:z.object({name:label,weeks:z.array(dateKey).max(5000)})}),
 ])
 const mutation = z.object({
+  revision: z.string().optional(),
   recipes: z.array(recipeInput).max(100),
   deletedRecipes: z.array(id).max(100).default([]),
   meals: z.array(mealInput).max(100),
   groceries: z.array(groceryInput).max(500),
+  groceryChecks: z.array(z.object({id, done: z.boolean()})).max(500).default([]),
   preferences: z.array(preference).max(1000),
 })
+const revisionKey = 'workspace-revision'
 
 const recipeRelations = {
   recipeTags: { include: { tag: true } },
@@ -179,7 +183,7 @@ plannerRouter.get('/workspace', async (_request, response) => {
       orderBy: { startDate: 'asc' },
     }),
     prisma.plannerPreference.findMany(),
-  ])
+  ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
 
   response.json({
     recipes: recipes.map(recipe => ({
@@ -222,13 +226,20 @@ plannerRouter.get('/workspace', async (_request, response) => {
         recipeId: item.sourceRecipeId || undefined,
       },
     })) ?? []),
-    preferences: Object.fromEntries(preferences.map(({ key, value }) => [key, value])),
+    revision: preferences.find(({ key }) => key === revisionKey)?.value ?? 'initial',
+    preferences: Object.fromEntries(preferences.filter(({ key }) => key !== revisionKey).map(({ key, value }) => [key, value])),
   })
 })
 
 plannerRouter.patch('/workspace', async (request, response) => {
   const changes = mutation.parse(request.body)
+  const revision = randomUUID()
   await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(724061)`
+    const current = await tx.plannerPreference.findUnique({where:{key:revisionKey}})
+    if (changes.revision !== undefined && changes.revision !== (current?.value ?? 'initial')) {
+      throw Object.assign(new Error('Le planificateur a changé sur le serveur.'), {status:409, code:'workspace-changed'})
+    }
     for (const recipe of changes.recipes) await saveRecipe(tx, recipe)
     for (const { date, type, meal } of changes.meals) {
       const day = dateFrom(date)
@@ -258,9 +269,17 @@ plannerRouter.patch('/workspace', async (request, response) => {
       }
       await tx.mealEntry.upsert({ where: { weekId_dayOfWeek_mealType: where }, create: { ...where, ...data }, update: data })
     }
-    for (const { id, week, item } of changes.groceries) {
+    for (const { id, week, item, create } of changes.groceries) {
       if (!item) {
         await tx.shoppingListItem.deleteMany({ where: { id, shoppingList: { week: { startDate: getWeekStart(dateFrom(week)) } } } })
+        continue
+      }
+      if (create === false) {
+        await tx.shoppingListItem.updateMany({
+          where: { id, shoppingList: { week: { startDate: getWeekStart(dateFrom(week)) } } },
+          data: { label:item.name, quantityText:item.quantity === undefined ? undefined : item.quantity || null,
+            sectionName:item.aisle, checked:item.done },
+        })
         continue
       }
       const storedWeek = await canonicalWeek(tx, dateFrom(week))
@@ -280,10 +299,21 @@ plannerRouter.patch('/workspace', async (request, response) => {
         update: data,
       })
     }
+    for (const { id, done } of changes.groceryChecks) {
+      await tx.shoppingListItem.updateMany({ where: { id }, data: { checked: done } })
+    }
     for (const { key, value } of changes.preferences) {
-      await tx.plannerPreference.upsert({ where: { key }, create: { key, value }, update: { value } })
+      let next = value
+      if (key === 'settings' && typeof value === 'object' && !Array.isArray(value)) {
+        const previous = (await tx.plannerPreference.findUnique({ where: { key } }))?.value
+        if (previous && typeof previous === 'object' && !Array.isArray(previous)) {
+          next = { ...previous, ...value }
+        }
+      }
+      await tx.plannerPreference.upsert({ where: { key }, create: { key, value: next }, update: { value: next } })
     }
     if (changes.deletedRecipes.length) await deleteRecipes(tx, changes.deletedRecipes)
+    await tx.plannerPreference.upsert({where:{key:revisionKey},create:{key:revisionKey,value:revision},update:{value:revision}})
   }, { timeout: 30_000 })
-  response.sendStatus(204)
+  response.set('X-Workspace-Revision',revision).sendStatus(204)
 })
