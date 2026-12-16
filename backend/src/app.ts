@@ -1,6 +1,6 @@
 import cors from 'cors'
 import express from 'express'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { MealStatus, Prisma, ShoppingSection } from '@prisma/client'
 import { z } from 'zod'
@@ -629,8 +629,23 @@ app.post('/api/recipes/:recipeId/archive', async (req, res, next) => {
 app.use('/api', (_req, res) => { res.status(404).json({ message: 'Ressource introuvable.' }) })
 const publicDirectory = resolve(process.env.PUBLIC_DIRECTORY || 'public')
 if (existsSync(resolve(publicDirectory, 'index.html'))) {
+  const manifestPath = resolve(publicDirectory, 'manifest.webmanifest')
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
+    app.get('/manifest.webmanifest', (request, response, next) => {
+      response.vary('Cookie')
+      const hex = request.headers.cookie?.match(/(?:^|;\s*)mealplanner_theme=([0-9a-f]{6})(?:;|$)/)?.[1]
+      if (!hex) return next()
+
+      const color = '#' + hex
+      response.set('Cache-Control', 'no-cache').type('application/manifest+json')
+        .json({ ...manifest, theme_color: color, background_color: color })
+    })
+  }
   app.use(express.static(publicDirectory, { maxAge: '1h', setHeaders(res, path) {
-    if (path.endsWith('/index.html') || path.endsWith('/sw.js')) res.setHeader('Cache-Control', 'no-cache')
+    if (path.endsWith('/index.html') || path.endsWith('/sw.js') || path.endsWith('/manifest.webmanifest')) {
+      res.setHeader('Cache-Control', 'no-cache')
+    }
   } }))
 }
 
