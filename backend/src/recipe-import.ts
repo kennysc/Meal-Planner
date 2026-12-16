@@ -72,6 +72,7 @@ recipeImportRouter.post('/', json({ limit: '17mb' }), async (request, response) 
     : [{ type: 'text', text: 'Transcribe the recipe in these photos in the order supplied.' },
       ...source.images.map(image => ({ type: 'image', mime_type: image.mimeType, data: image.data }))]
   const cancelled = new AbortController()
+  const deadline = AbortSignal.timeout(source.kind === 'url' ? 110_000 : 55_000)
   const cancel = () => cancelled.abort()
   response.once('close', cancel)
   try {
@@ -82,10 +83,11 @@ recipeImportRouter.post('/', json({ limit: '17mb' }), async (request, response) 
         'x-goog-api-key': config.geminiApiKey,
         'Api-Revision': '2026-05-20',
       },
-      signal: AbortSignal.any([cancelled.signal, AbortSignal.timeout(55_000)]),
+      signal: AbortSignal.any([cancelled.signal, deadline]),
       body: JSON.stringify({
         model: 'gemini-3.8-flash',
         store: false,
+        generation_config: { thinking_level: 'low' },
         system_instruction: prompt,
         input,
         tools: source.kind === 'url' ? [{ type: 'url_context' }] : [],
@@ -118,10 +120,9 @@ recipeImportRouter.post('/', json({ limit: '17mb' }), async (request, response) 
       ...recipe,
       needsReview: recipe.needsReview || !recipe.name || !recipe.ingredients.length || !recipe.steps.length,
     })
-  } catch (error) {
+  } catch {
     if (!cancelled.signal.aborted) {
-      const timeout = error instanceof Error && error.name === 'TimeoutError'
-      response.status(timeout ? 504 : 502).json({ code: timeout ? 'timeout' : 'provider' })
+      response.status(deadline.aborted ? 504 : 502).json({ code: deadline.aborted ? 'timeout' : 'provider' })
     }
   } finally {
     response.off('close', cancel)

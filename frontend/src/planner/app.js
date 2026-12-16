@@ -616,7 +616,7 @@ export function mountPlanner(root) {
         <fieldset class="combined-import-fields combined-stack">
           <label>${ui('Lien public de la recette')}<input name="url" type="url" inputmode="url" placeholder="https://…" maxlength="2048"></label>
           <label>${ui('Ou ajoutez des photos de la recette')}<input name="photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple></label>
-          ${meta('Jusqu’à 6 photos, 12 Mo au total. Le lien ou les photos seront envoyés à Google Gemini.')}
+          ${meta('Jusqu’à 6 photos. Les grandes photos sont réduites avant l’envoi à Google Gemini.')}
           <button type="submit" class="combined-primary">${ui('Importer')}</button>
         </fieldset>
         <div data-import-status role="status"></div>
@@ -1062,8 +1062,8 @@ export function mountPlanner(root) {
       status.textContent = t('Choisissez un lien ou des photos.')
       return
     }
-    if (files.length > 6 || files.reduce((size,file) => size + file.size,0) > 12 * 1024 * 1024) {
-      status.textContent = t('Limite de 6 photos et de 12 Mo au total.')
+    if (files.length > 6) {
+      status.textContent = t('Limite de 6 photos par importation.')
       return
     }
     const errors = {
@@ -1073,13 +1073,14 @@ export function mountPlanner(root) {
       'no-recipe':'Aucune recette lisible n’a été trouvée.',
       quota:'Le quota Gemini est atteint. Réessayez plus tard.',
       access:'Gemini a refusé l’accès. Vérifiez la clé API et l’accès au modèle.',
-      timeout:'L’importation a pris trop de temps. Réessayez.',
+      timeout:'L’importation a pris trop de temps. Pour un lien, essayez avec des captures d’écran.',
+      'photos-too-large':'Les photos dépassent encore la limite d’envoi. Essayez des captures d’écran ou des fichiers JPG plus petits.',
     }
     const request = new AbortController()
     importRequest = request
     const fields = form.querySelector('fieldset')
     fields.disabled = true
-    status.textContent = t('Lecture de la recette…')
+    status.textContent = t(url ? 'Lecture de la recette… Cela peut prendre jusqu’à deux minutes.' : 'Préparation des photos et lecture de la recette…')
     try {
       const recipe = await importRecipe(url,files,request.signal)
       if (request.signal.aborted) return
