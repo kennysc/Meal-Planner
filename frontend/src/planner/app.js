@@ -143,7 +143,7 @@ export function mountPlanner(root) {
       row(button('Revenir à cette semaine','week-current:' + picker.scope))
     )}</dialog>`
   }
-  const name = meal => meal?.name || recipes[meal?.recipe]?.name || ''
+  const name = meal => meal?.name || recipes[meal?.recipe]?.name || (meal?.kind === 'RESTAURANT' ? t('Restaurant') : '')
   function plan(week = state.week) {
     return Array.from({length:7},(_,index) => {
       const key = week + index
@@ -161,7 +161,7 @@ export function mountPlanner(root) {
     const meals = new Map()
     for (const [day,entries] of mealsByDate) for (const [type,entry] of Object.entries(entries)) {
       const date = isoDay(day)
-      const meal = {recipeId:recipes[entry.recipe].id,name:entry.name,note:entry.note,leftover:entry.leftover,url:entry.url,status:entry.status}
+      const meal = {kind:entry.kind,recipeId:recipes[entry.recipe]?.id,name:entry.name,note:entry.note,leftover:entry.leftover,url:entry.url,status:entry.status}
       meals.set(date + ':' + type,{date,type:mealTypeCodes[type],meal})
     }
     const groceries = new Map()
@@ -216,12 +216,15 @@ export function mountPlanner(root) {
     for (const {date,type,meal} of data.meals) {
       const offset = isoOffset(date)
       const recipe = indexById.get(meal.recipeId)
-      if (recipe === undefined) continue
+      const textMeal = meal.kind === 'RESTAURANT' || meal.kind === 'CUSTOM'
+      if (recipe === undefined && !textMeal) continue
       const entries = mealsByDate.get(offset) ?? {}
-      entries[typesByCode[type]] = {
-        recipe,name:meal.name && meal.name !== recipes[recipe].name ? meal.name : undefined,
-        note:meal.note,leftover:meal.leftover,url:meal.url,status:meal.status,
-      }
+      entries[typesByCode[type]] = textMeal
+        ? {kind:meal.kind,name:meal.name,note:meal.note,status:meal.status}
+        : {
+          recipe,name:meal.name && meal.name !== recipes[recipe].name ? meal.name : undefined,
+          note:meal.note,leftover:meal.leftover,url:meal.url,status:meal.status,
+        }
       mealsByDate.set(offset,entries)
     }
     for (const {id,week,item} of data.groceries) {
@@ -241,7 +244,7 @@ export function mountPlanner(root) {
       recipe.order = null
     }
     for (const [date,entries] of mealsByDate) for (const meal of Object.values(entries)) {
-      if (date > todayDate || (date === todayDate && meal.status !== 'MADE') || meal.status === 'SKIPPED' || meal.leftover) continue
+      if (meal.recipe === undefined || date > todayDate || (date === todayDate && meal.status !== 'MADE') || meal.status === 'SKIPPED' || meal.leftover) continue
       const recipe = recipes[meal.recipe]
       recipe.count++
       recipe.order = Math.min(recipe.order ?? Infinity,todayDate - date)
@@ -544,7 +547,11 @@ export function mountPlanner(root) {
       const cards = types.map(type => {
         const meal = meals[type]
         if (!name(meal)) return `<div class="combined-box combined-meal-drop-slot" data-meal-drop="${index}:${type}" aria-label="${ui('Déplacer le repas · ' + date + ' · ' + t(type))}"><strong>${ui(type)}</strong></div>`
-        const action = tile('Ouvrir la recette · ' + name(meal),'recipe:' + meal.recipe,name(meal),type,true)
+        const label = name(meal)
+        const detail = meal.kind === 'RESTAURANT' && meal.name ? t(type) + ' · ' + t('Restaurant') : t(type)
+        const action = meal.kind
+          ? tile('Modifier ' + label,'open-text-meal:' + index + ':' + type,label,detail,true)
+          : tile('Ouvrir la recette · ' + label,'recipe:' + meal.recipe,label,detail,true)
         return `<section class="combined-box combined-tile" data-hold-meal="${index}:${type}" data-meal-drop="${index}:${type}">${stack(row(action,true) + note(meal.note))}</section>`
       }).join('')
       const add = displayed.length < types.length ? button('Ajouter un repas le ' + date,'plan-meal:' + index,{icon:'plus',plain:true}) : ''
@@ -560,8 +567,23 @@ export function mountPlanner(root) {
   function mealSources(day,week = state.week) {
     return Array.from({length:7},(_,index) => week + day - index - 1).flatMap(date => types.flatMap(type => {
       const meal = mealsByDate.get(date)?.[type]
-      return name(meal) ? [{meal,id:date + ':' + type,label:dayCaption(0,date) + ' · ' + name(meal)}] : []
+      return meal?.recipe !== undefined ? [{meal,id:date + ':' + type,label:dayCaption(0,date) + ' · ' + name(meal)}] : []
     }))
+  }
+
+  function mealTextField(draft) {
+    const restaurant = draft.textKind === 'RESTAURANT'
+    const label = restaurant ? 'Nom du restaurant (facultatif)' : 'Texte du repas'
+    return `<label>${ui(label)}<input data-plan-part="text" maxlength="250" value="${esc(draft.text)}" ${restaurant ? '' : 'required'}></label>`
+  }
+
+  function validatedMealText(draft) {
+    const text = draft.text.trim()
+    if (draft.textKind !== 'CUSTOM' || text) return text
+    const field = layout.querySelector('[data-plan-part="text"]')
+    field.value = ''
+    field.reportValidity()
+    return null
   }
 
   function mealPlannerPopup() {
@@ -588,8 +610,11 @@ export function mountPlanner(root) {
     } else {
       detail = lines(tile('Ouvrir la bibliothèque de recettes','browse-plan-recipes',t('Recette existante'),'Choisir dans la bibliothèque') +
         tile('Créer une recette pour ce repas','create-plan-recipe',t('Personnaliser'),'Créer une nouvelle recette') +
+        tile('Restaurant','plan-text:RESTAURANT',t('Restaurant')) +
+        tile('Texte personnalisé','plan-text:CUSTOM',t('Texte personnalisé')) +
         (sources.length ? tile('Choisir des restes','show-plan-leftovers',t('Restes'),'Choisir un repas d’un autre jour') : '')) +
-        (draft.showLeftovers ? options('Repas précédent','leftover',sources.map(({id,label}) => [id,label])) + save() : '')
+        (draft.textKind ? mealTextField(draft) + save() :
+          draft.showLeftovers ? options('Repas précédent','leftover',sources.map(({id,label}) => [id,label])) + save() : '')
     }
     const cancel = button('Annuler','close-plan',{icon:'close',plain:true})
     const header = row(cancel + heading('Planifier un repas'))
@@ -604,9 +629,9 @@ export function mountPlanner(root) {
     const {day,existingType} = draft
     return `<dialog class="combined-ingredient-dialog" data-plan-popup aria-labelledby="combined-plan-title">${stack(
       row(button('Annuler','close-plan',{icon:'close',plain:true}) + '<h3 id="combined-plan-title">' + ui('Actions du repas') + '</h3>') +
-      meta(name(plan()[day][existingType])) +
+      (draft.textKind ? mealTextField(draft) : meta(name(plan()[day][existingType]))) +
       `<label>Note<textarea rows="3" data-plan-part="note" placeholder="${ui('Ajouter une note…')}">${esc(draft.note)}</textarea></label>` +
-      row(button('Supprimer ce repas','delete-held-meal',{icon:'delete',plain:true}) + button('Enregistrer la note','save-meal-note',{icon:'save',primary:true,extra:'combined-dialog-save'}),true)
+      row(button('Supprimer ce repas','delete-held-meal',{icon:'delete',plain:true}) + button(draft.textKind ? 'Enregistrer le repas' : 'Enregistrer la note','save-meal-note',{icon:'save',primary:true,extra:'combined-dialog-save'}),true)
     )}</dialog>`
   }
 
@@ -643,16 +668,17 @@ export function mountPlanner(root) {
 
   function recipeRows() {
     const matchesList = matches()
+    const choosing = Boolean(state.planTarget)
     return matchesList.length ? lines(matchesList.map(({recipe,index}) => `<div class="combined-recipe-row">
-      ${tile('Ouvrir ' + recipe.name,'recipe:' + index,recipe.name,[...recipe.types.map(t),...recipe.tags,recipe.count + ' ' + t(recipe.count === 1 ? 'utilisation' : 'utilisations')].join(' · '))}
-      ${button('Planifier ' + recipe.name,'schedule-recipe:' + index,{icon:'calendar-days',plain:true})}
+      ${tile((choosing ? 'Planifier ' : 'Ouvrir ') + recipe.name,(choosing ? 'select-plan-recipe:' : 'recipe:') + index,recipe.name,[...recipe.types.map(t),...recipe.tags,recipe.count + ' ' + t(recipe.count === 1 ? 'utilisation' : 'utilisations')].join(' · '))}
+      ${choosing ? '' : button('Planifier ' + recipe.name,'schedule-recipe:' + index,{icon:'calendar-days',plain:true})}
     </div>`).join('')) : meta('Aucune recette trouvée.')
   }
 
   function library() {
     const filters = recipeTypeOptions.slice().sort((a,b) => a.localeCompare(b,'fr-CA'))
     const target = state.planTarget
-    const planning = target ? dayCaption(target.day,target.week) + ' · ' + target.type : ''
+    const planning = target ? dayCaption(target.day,target.week) + ' · ' + t(target.type) : ''
     const chat = new URL('https://chatgpt.com/')
     chat.searchParams.set('q',recipePrompt(locale()))
     const chatLink = `<a class="combined-chat-link" href="${esc(chat.href)}" target="_blank" rel="noopener noreferrer">${ui('Ouvrir ChatGPT')}</a>`
@@ -985,6 +1011,7 @@ export function mountPlanner(root) {
     if (!sync) return
     const secure = location.protocol === 'https:' ? '; Secure' : ''
     document.cookie = 'mealplanner_theme=' + chromeColor + '; Path=/; Max-Age=31536000; SameSite=Lax' + secure
+    document.querySelector('link[rel="manifest"]')?.setAttribute('href','/manifest.webmanifest?color=' + chromeColor)
     installColorSet = true
   }
 
@@ -1358,7 +1385,8 @@ export function mountPlanner(root) {
   let suppressClickUntil = 0
 
   function openMealActions(day,type) {
-    state.mealPlan = {day:Number(day),existingType:type,note:plan()[day][type].note || ''}
+    const meal = plan()[day][type]
+    state.mealPlan = {day:Number(day),existingType:type,note:meal.note || '',textKind:meal.kind,text:meal.name || ''}
     render()
   }
 
@@ -1662,12 +1690,31 @@ export function mountPlanner(root) {
     }
     if (action === 'show-plan-leftovers') {
       state.mealPlan.showLeftovers = true
+      delete state.mealPlan.textKind
       render()
       return layout.querySelector('[data-plan-part="leftover"]')?.focus()
     }
-    if (action === 'schedule-recipe') {
+    if (action === 'plan-text') {
+      const draft = state.mealPlan
+      if (draft.textKind !== value) draft.text = ''
+      draft.textKind = value
+      draft.showLeftovers = false
+      render()
+      return layout.querySelector('[data-plan-part="text"]')?.focus()
+    }
+    if (action === 'open-text-meal') return openMealActions(value,extra)
+    if (action === 'select-plan-recipe' || action === 'schedule-recipe') {
       const target = state.planTarget ?? {day:state.week === todayWeek() ? todayDate - state.week : 0,type:'Souper',week:state.week}
-      state.mealPlan = {...target,recipe:Number(value),replace:false}
+      const recipe = Number(value)
+      if (action === 'select-plan-recipe') {
+        const {week,day,type} = target
+        const meals = plan(week)[day]
+        if (!name(meals[type])) {
+          meals[type] = {recipe}
+          return openPlannerWeek(week,week + day,false)
+        }
+      }
+      state.mealPlan = {...target,recipe,replace:false}
       return render()
     }
     if (action === 'close-plan') return closePlan()
@@ -1677,16 +1724,27 @@ export function mountPlanner(root) {
       return closePlan()
     }
     if (action === 'save-meal-note') {
-      const {day,existingType,note} = state.mealPlan
+      const {day,existingType,note,textKind} = state.mealPlan
       const meal = plan()[day][existingType]
+      if (textKind) {
+        const text = validatedMealText(state.mealPlan)
+        if (text === null) return
+        meal.name = text
+      }
       if (note.trim()) meal.note = note.trim()
       else delete meal.note
       return closePlan()
     }
     if (action === 'save-plan') {
-      const {day,type,week,recipe,leftover,replace} = state.mealPlan
+      const {day,type,week,recipe,leftover,replace,textKind} = state.mealPlan
       const meals = plan(week)[day]
       if (name(meals[type]) && !replace) return
+      if (textKind) {
+        const text = validatedMealText(state.mealPlan)
+        if (text === null) return
+        meals[type] = {kind:textKind,name:text}
+        return closePlan()
+      }
       const source = mealSources(day,week).find(item => item.id === leftover)?.meal
       const meal = recipe !== undefined ? {recipe} : source ? {name:'Restes · ' + name(source),recipe:source.recipe,leftover:true} : null
       if (!meal) return layout.querySelector('[data-plan-part="leftover"]')?.reportValidity()

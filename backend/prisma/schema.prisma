@@ -22,6 +22,12 @@ enum MealType {
   SUPPER
 }
 
+enum MealKind {
+  RECIPE
+  RESTAURANT
+  CUSTOM
+}
+
 enum MealStatus {
   PLANNED
   MADE
@@ -50,6 +56,7 @@ model MealEntry {
   weekId      String
   dayOfWeek   DayOfWeek
   mealType    MealType
+  kind        MealKind    @default(RECIPE)
   title       String      @default("")
   notes       String      @default("")
   status      MealStatus  @default(PLANNED)

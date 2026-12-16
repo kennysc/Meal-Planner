@@ -1,4 +1,4 @@
-import { MealStatus, MealType, Prisma, ShoppingSection } from '@prisma/client'
+import { MealKind, MealStatus, MealType, Prisma, ShoppingSection } from '@prisma/client'
 import { Router } from 'express'
 import { z } from 'zod'
 import { orderedDays } from './constants.js'
@@ -37,17 +37,23 @@ const recipeInput = z.object({
     z.string().trim().max(1000).nullish(),
   ])).max(500),
 })
+const mealDetails = z.object({
+  note: z.string().max(20_000).optional(),
+  status: z.enum(MealStatus).optional(),
+})
 const mealInput = z.object({
   date: dateKey,
   type: z.enum(MealType),
-  meal: z.object({
+  meal: z.union([mealDetails.extend({
+    kind: z.literal(MealKind.RECIPE).optional(),
     recipeId: id,
     name: z.string().max(250).optional(),
-    note: z.string().max(20_000).optional(),
     leftover: z.boolean().optional(),
     url: z.string().max(2048).optional(),
-    status: z.enum(MealStatus).optional(),
-  }).nullable(),
+  }), mealDetails.extend({
+    kind: z.enum([MealKind.RESTAURANT, MealKind.CUSTOM]),
+    name: z.string().trim().max(250),
+  }).refine(meal => meal.kind !== MealKind.CUSTOM || meal.name.length > 0, { path: ['name'] })]).nullable(),
 })
 const groceryInput = z.object({
   id,
@@ -91,19 +97,24 @@ const recipeRelations = {
 // meal's title, note, saved link, status or calendar slot.
 async function linkLegacyMeals() {
   const meals = await prisma.mealEntry.findMany({
-    where: { recipeId: null, NOT: { title: '' } },
+    where: { kind: MealKind.RECIPE, recipeId: null, NOT: { title: '' } },
     select: { id: true, title: true, recipeUrl: true },
   })
   for (const meal of meals) {
     const name = meal.title.trim().slice(0, 250)
     if (!name) continue
     await prisma.$transaction(async (tx) => {
+      const claimed = await tx.mealEntry.updateMany({
+        where: { id: meal.id, kind: MealKind.RECIPE, recipeId: null, title: meal.title, recipeUrl: meal.recipeUrl },
+        data: { kind: MealKind.RECIPE },
+      })
+      if (!claimed.count) return
       const recipe = await tx.recipe.upsert({
         where: { name },
         create: { name, url: meal.recipeUrl },
         update: {},
       })
-      await tx.mealEntry.updateMany({ where: { id: meal.id, recipeId: null }, data: { recipeId: recipe.id } })
+      await tx.mealEntry.update({ where: { id: meal.id }, data: { recipeId: recipe.id } })
     })
   }
 }
@@ -145,7 +156,7 @@ async function canonicalWeek(tx: Tx, date: Date) {
   return tx.week.upsert({ where: { startDate }, create: { startDate }, update: {} })
 }
 
-const emptyMeal = { title: '', notes: '', recipeId: null, recipeUrl: null, isLeftover: false, status: MealStatus.PLANNED }
+const emptyMeal = { kind: MealKind.RECIPE, title: '', notes: '', recipeId: null, recipeUrl: null, isLeftover: false, status: MealStatus.PLANNED }
 
 async function deleteRecipes(tx: Tx, ids: string[]) {
   // Prevent a new meal from linking to a recipe in between clearing its slots and deleting it.
@@ -162,7 +173,7 @@ plannerRouter.get('/workspace', async (_request, response) => {
     prisma.recipe.findMany({ include: recipeRelations, orderBy: { name: 'asc' } }),
     prisma.week.findMany({
       include: {
-        mealEntries: { where: { recipeId: { not: null } } },
+        mealEntries: { where: { OR: [{ recipeId: { not: null } }, { kind: { not: MealKind.RECIPE } }] } },
         shoppingList: { include: { items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } },
       },
       orderBy: { startDate: 'asc' },
@@ -190,6 +201,7 @@ plannerRouter.get('/workspace', async (_request, response) => {
       date: isoDay(new Date(week.startDate.getTime() + orderedDays.indexOf(meal.dayOfWeek) * dayMs)),
       type: meal.mealType,
       meal: {
+        kind: meal.kind,
         recipeId: meal.recipeId,
         name: meal.title,
         note: meal.notes,
@@ -226,14 +238,23 @@ plannerRouter.patch('/workspace', async (request, response) => {
         await tx.mealEntry.updateMany({ where, data: emptyMeal })
         continue
       }
-      const recipe = await tx.recipe.findUniqueOrThrow({ where: { id: meal.recipeId }, select: { name: true, url: true } })
-      const data = {
-        title: meal.name?.trim() || recipe.name,
+      const details = {
         notes: meal.note ?? '',
-        recipeId: meal.recipeId,
-        recipeUrl: meal.url || recipe.url,
-        isLeftover: meal.leftover ?? false,
         status: meal.status ?? MealStatus.PLANNED,
+      }
+      let data
+      if ('recipeId' in meal) {
+        const recipe = await tx.recipe.findUniqueOrThrow({ where: { id: meal.recipeId }, select: { name: true, url: true } })
+        data = {
+          ...details,
+          kind: MealKind.RECIPE,
+          title: meal.name?.trim() || recipe.name,
+          recipeId: meal.recipeId,
+          recipeUrl: meal.url || recipe.url,
+          isLeftover: meal.leftover ?? false,
+        }
+      } else {
+        data = { ...details, kind: meal.kind, title: meal.name, recipeId: null, recipeUrl: null, isLeftover: false }
       }
       await tx.mealEntry.upsert({ where: { weekId_dayOfWeek_mealType: where }, create: { ...where, ...data }, update: data })
     }

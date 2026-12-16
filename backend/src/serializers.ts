@@ -62,6 +62,7 @@ export function serializeMealEntry(mealEntry: any) {
     dayLabel: dayLabels[mealEntry.dayOfWeek as DayOfWeek],
     mealType: mealEntry.mealType,
     mealLabel: mealLabels[mealEntry.mealType as MealType],
+    kind: mealEntry.kind,
     title: mealEntry.title,
     notes: mealEntry.notes,
     status: mealEntry.status,

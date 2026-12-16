@@ -10,6 +10,7 @@ export type DayOfWeek =
   | 'SUNDAY'
 
 export type MealType = 'BREAKFAST' | 'DINNER' | 'SUPPER'
+export type MealKind = 'RECIPE' | 'RESTAURANT' | 'CUSTOM'
 export type MealStatus = 'PLANNED' | 'MADE' | 'SKIPPED'
 
 export type Suggestion = {
@@ -49,6 +50,7 @@ export type Meal = {
   id: string
   dayOfWeek: DayOfWeek
   mealType: MealType
+  kind: MealKind
   title: string
   notes: string
   status: MealStatus

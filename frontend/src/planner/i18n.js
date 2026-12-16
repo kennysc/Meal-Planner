@@ -9,6 +9,8 @@ const english = {
   'Repas précédent':'Earlier meal', 'Jour':'Day', 'Type de repas':'Meal slot', 'Planifier un repas':'Plan a meal', 'Recette existante':'Existing recipe',
   'Choisir dans la bibliothèque':'Choose from the library', 'Ouvrir la bibliothèque de recettes':'Open recipe library', 'Personnaliser':'Personalize',
   'Créer une nouvelle recette':'Create a new recipe', 'Créer une recette pour ce repas':'Create a recipe for this meal', 'Restes':'Leftovers',
+  'Restaurant':'Restaurant', 'Nom du restaurant (facultatif)':'Restaurant name (optional)',
+  'Texte personnalisé':'Custom text', 'Texte du repas':'Meal text',
   'Choisir des restes':'Choose leftovers', 'Choisir un repas d’un autre jour':'Choose a meal from another day', 'Choisir…':'Choose…',
   'Enregistrer le repas':'Save meal', 'Actions du repas':'Meal actions', 'Supprimer ce repas':'Remove this meal', 'Enregistrer la note':'Save note',
   'Ajouter une note…':'Add a note…', 'Imprimer / PDF':'Print / PDF', 'Imprimer ou enregistrer en PDF':'Print or save as PDF',

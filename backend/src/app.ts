@@ -2,7 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { MealStatus, Prisma, ShoppingSection } from '@prisma/client'
+import { MealKind, MealStatus, Prisma, ShoppingSection } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from './prisma.js'
 import { ensureWeek, weekInclude, weekLabel } from './week.js'
@@ -128,6 +128,7 @@ app.post('/api/weeks/:weekId/copy-previous', async (req, res, next) => {
             title: entry.title,
             notes: entry.notes,
             status: entry.status,
+            kind: entry.kind,
             recipeId: entry.recipeId,
             recipeUrl: entry.recipeUrl,
           },
@@ -160,6 +161,7 @@ app.put('/api/weeks/:weekId/meals/:mealId', async (req, res, next) => {
         title: body.title,
         notes: body.notes,
         status: body.status,
+        kind: body.recipeId ? MealKind.RECIPE : existingMeal.kind,
         recipeId: body.recipeId ?? null,
         recipeUrl: body.recipeUrl || null,
       },
@@ -633,8 +635,10 @@ if (existsSync(resolve(publicDirectory, 'index.html'))) {
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
     app.get('/manifest.webmanifest', (request, response, next) => {
-      response.vary('Cookie')
-      const hex = request.headers.cookie?.match(/(?:^|;\s*)mealplanner_theme=([0-9a-f]{6})(?:;|$)/)?.[1]
+      const queryColor = request.query.color
+      const hasColor = typeof queryColor === 'string' && /^[a-f0-9]{6}$/i.test(queryColor)
+      if (!hasColor) response.vary('Cookie')
+      const hex = hasColor ? queryColor : request.headers.cookie?.match(/(?:^|;\s*)mealplanner_theme=([0-9a-f]{6})(?:;|$)/)?.[1]
       if (!hex) return next()
 
       const color = '#' + hex
