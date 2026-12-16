@@ -1073,6 +1073,8 @@ export function mountPlanner(root) {
       'no-recipe':'Aucune recette lisible n’a été trouvée.',
       quota:'Le quota Gemini est atteint. Réessayez plus tard.',
       access:'Gemini a refusé l’accès. Vérifiez la clé API et l’accès au modèle.',
+      'provider-request':'Gemini a rejeté la demande (erreur 400).',
+      'provider-busy':'Gemini est temporairement indisponible. Réessayez dans quelques minutes.',
       timeout:'L’importation a pris trop de temps. Pour un lien, essayez avec des captures d’écran.',
       'photos-too-large':'Les photos dépassent encore la limite d’envoi. Essayez des captures d’écran ou des fichiers JPG plus petits.',
     }

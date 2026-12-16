@@ -25,6 +25,8 @@ const english = {
   'Aucune recette lisible n’a été trouvée.':'No readable recipe was found.',
   'Le quota Gemini est atteint. Réessayez plus tard.':'The Gemini quota has been reached. Try again later.',
   'Gemini a refusé l’accès. Vérifiez la clé API et l’accès au modèle.':'Gemini denied access. Check the API key and model access.',
+  'Gemini a rejeté la demande (erreur 400).':'Gemini rejected the request (error 400).',
+  'Gemini est temporairement indisponible. Réessayez dans quelques minutes.':'Gemini is temporarily unavailable. Try again in a few minutes.',
   'L’importation a pris trop de temps. Pour un lien, essayez avec des captures d’écran.':'The import timed out. For a link, try screenshots instead.',
   'Les photos dépassent encore la limite d’envoi. Essayez des captures d’écran ou des fichiers JPG plus petits.':'The photos still exceed the upload limit. Try screenshots or smaller JPG files.',
   'L’importation a échoué. Réessayez.':'Import failed. Try again.',

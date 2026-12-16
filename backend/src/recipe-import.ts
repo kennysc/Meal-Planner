@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { Router, json } from 'express'
 import { z } from 'zod'
 import { config } from './config.js'
@@ -35,7 +36,15 @@ const recipeSchema = z.object({
   steps: z.array(z.string().trim().min(1).max(2000)).max(60),
   needsReview: z.boolean(),
 })
-const { $schema: _schema, ...responseSchema } = z.toJSONSchema(recipeSchema)
+const { $schema: _schema, ...responseSchema } = z.toJSONSchema(recipeSchema, {
+  override: ({ jsonSchema }) => {
+    // Gemini can reject bounded schemas. Keep these limits in local validation.
+    delete jsonSchema.minLength
+    delete jsonSchema.maxLength
+    delete jsonSchema.minItems
+    delete jsonSchema.maxItems
+  },
+})
 const interactionSchema = z.object({
   status: z.literal('completed'),
   steps: z.array(z.object({
@@ -75,15 +84,16 @@ recipeImportRouter.post('/', json({ limit: '17mb' }), async (request, response) 
   const deadline = AbortSignal.timeout(source.kind === 'url' ? 110_000 : 55_000)
   const cancel = () => cancelled.abort()
   response.once('close', cancel)
+  const signal = AbortSignal.any([cancelled.signal, deadline])
   try {
-    const result = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    const sendToGemini = () => fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': config.geminiApiKey,
         'Api-Revision': '2026-05-20',
       },
-      signal: AbortSignal.any([cancelled.signal, deadline]),
+      signal,
       body: JSON.stringify({
         model: 'gemini-3.8-flash',
         store: false,
@@ -94,10 +104,24 @@ recipeImportRouter.post('/', json({ limit: '17mb' }), async (request, response) 
         response_format: { type: 'text', mime_type: 'application/json', schema: responseSchema },
       }),
     })
+    let result = await sendToGemini()
+    if (result.status === 503) {
+      await result.body?.cancel()
+      await setTimeout(1000, undefined, { signal })
+      result = await sendToGemini()
+    }
     if (!result.ok) {
       await result.body?.cancel()
+      const requestId = result.headers.get('x-goog-request-id') ?? result.headers.get('x-request-id')
+      console.warn('Gemini recipe import failed', {
+        status: result.status,
+        source: source.kind,
+        requestId: requestId && /^[\w.-]{1,128}$/.test(requestId) ? requestId : undefined,
+      })
       if (result.status === 429) response.status(429).json({ code: 'quota' })
       else if ([401, 403].includes(result.status)) response.status(502).json({ code: 'access' })
+      else if (result.status === 400) response.status(502).json({ code: 'provider-request' })
+      else if (result.status === 503) response.status(503).json({ code: 'provider-busy' })
       else response.status(502).json({ code: 'provider' })
       return
     }
