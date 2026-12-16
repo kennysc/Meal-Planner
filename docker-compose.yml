@@ -21,7 +21,6 @@ services:
     environment:
       DATABASE_URL: postgresql://mealplanner:mealplanner@db:5432/mealplanner?schema=public
       PORT: 4000
-      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
     ports:
       - '4000:4000'
     depends_on:

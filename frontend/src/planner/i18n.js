@@ -1,7 +1,8 @@
 const english = {
   'À table':'At the Table', 'Planificateur':'Planner', 'Planifier':'Planner', 'Recettes':'Recipes', 'Épicerie':'Groceries', 'Paramètres':'Settings',
-  'Page précédente':'Previous page', 'Semaines récentes':'Recent weeks', 'Semaine précédente':'Previous week', 'Semaine suivante':'Next week',
-  'Semaine du':'Week of', 'Sélectionner une semaine':'Select a week', 'Revenir à cette semaine':'Current week', 'Calendrier':'Calendar',
+  'Quitter À table?':'Leave At the Table?', 'Semaine précédente':'Previous week', 'Semaine suivante':'Next week',
+  'Semaine du':'Week of', 'Sélectionner une semaine':'Select a week', 'Revenir à cette semaine':'Go to current week', 'Calendrier':'Calendar',
+  'Semaine en cours':'Current week', 'Repas planifiés':'Meals planned',
   'Fermer le calendrier':'Close calendar', 'Mois précédent':'Previous month', 'Mois suivant':'Next month', 'Aujourd’hui':'Today',
   'Lundi':'Monday', 'Mardi':'Tuesday', 'Mercredi':'Wednesday', 'Jeudi':'Thursday', 'Vendredi':'Friday', 'Samedi':'Saturday', 'Dimanche':'Sunday',
   'Déjeuner':'Breakfast', 'Dîner':'Dinner', 'Souper':'Supper', 'Salade':'Salad', 'Poisson':'Fish', 'Poulet':'Chicken', 'Bœuf':'Beef', 'Végétarien':'Vegetarian',
@@ -14,25 +15,7 @@ const english = {
   'Aperçu avant impression':'Print preview', 'Format lettre':'Letter size', 'Plan des repas':'Meal plan', 'Grille des repas':'Meal grid',
   'Favori':'Favourite', 'Tous les types':'All types',
   'Nom':'Name', 'Type':'Type', 'Dernière utilisation':'Last used', 'Trier par':'Sort by', 'Rechercher':'Search', 'Nouvelle recette':'New recipe',
-  'Importer une recette':'Import recipe', 'Importer':'Import', 'Lien public de la recette':'Public recipe URL',
-  'Ou ajoutez des photos de la recette':'Or add photos of the recipe',
-  'Jusqu’à 6 photos. Les grandes photos sont réduites avant l’envoi à Google Gemini.':'Up to 6 photos. Large photos are resized before sending them to Google Gemini.',
-  'L’importation nécessite une clé Gemini configurée sur le serveur.':'Import requires a Gemini API key configured on the server.',
-  'Choisissez un lien ou des photos.':'Choose a link or photos.',
-  'Limite de 6 photos par importation.':'Limit of 6 photos per import.',
-  'Utilisez un lien HTTP(S) public ou des images JPG, PNG, WebP, HEIC ou HEIF.':'Use a public HTTP(S) URL or JPG, PNG, WebP, HEIC or HEIF images.',
-  'Gemini n’a pas pu lire ce lien. Essayez avec des captures d’écran.':'Gemini could not read this link. Try screenshots instead.',
-  'Aucune recette lisible n’a été trouvée.':'No readable recipe was found.',
-  'Le quota Gemini est atteint. Réessayez plus tard.':'The Gemini quota has been reached. Try again later.',
-  'Gemini a refusé l’accès. Vérifiez la clé API et l’accès au modèle.':'Gemini denied access. Check the API key and model access.',
-  'Gemini a rejeté la demande (erreur 400).':'Gemini rejected the request (error 400).',
-  'Gemini est temporairement indisponible. Réessayez dans quelques minutes.':'Gemini is temporarily unavailable. Try again in a few minutes.',
-  'L’importation a pris trop de temps. Pour un lien, essayez avec des captures d’écran.':'The import timed out. For a link, try screenshots instead.',
-  'Les photos dépassent encore la limite d’envoi. Essayez des captures d’écran ou des fichiers JPG plus petits.':'The photos still exceed the upload limit. Try screenshots or smaller JPG files.',
-  'L’importation a échoué. Réessayez.':'Import failed. Try again.',
-  'Lecture de la recette… Cela peut prendre jusqu’à deux minutes.':'Reading the recipe… This can take up to two minutes.',
-  'Préparation des photos et lecture de la recette…':'Preparing photos and reading the recipe…',
-  'Vérifiez la recette importée avant de l’enregistrer.':'Review the imported recipe before saving.',
+  'Ouvrir ChatGPT':'Open ChatGPT',
   'Nom, type ou ingrédient':'Name, type, or ingredient', 'Aucune recette trouvée.':'No recipes found.', 'Jamais préparée':'Never made',
   'Dernière fois':'Last made', 'utilisation':'use', 'utilisations':'uses', 'Articles cochés':'Checked items', 'articles à prendre':'items to pick up',
   'Autres filtres':'More filters', 'Étiquette':'Label', 'Correspondance':'Match', 'Un des ingrédients':'Any ingredient', 'Tous les ingrédients':'All ingredients', 'Ex. poulet, citron':'e.g. chicken, lemon',
@@ -47,13 +30,14 @@ const english = {
   'Types et étiquettes':'Types and labels', 'Types existants':'Existing types', 'Ajouter un type ou une étiquette':'Add type or label',
   'Nouveau type':'New type', 'Nouvelle étiquette':'New label', 'Enregistrer nouveau type':'Save new type', 'Enregistrer nouvelle étiquette':'Save new label',
   'Afficher les options Markdown':'Show Markdown options', 'Masquer les options Markdown':'Hide Markdown options', 'Mise en forme Markdown':'Markdown formatting',
-  'Aperçu de la préparation':'Preparation preview', 'Insérer le modèle Ingrédients et Préparation':'Insert ingredients and preparation template',
+  'Aperçu de la préparation':'Preparation preview', 'Insérer le modèle de recette':'Insert recipe template',
   'Aucune instruction.':'No instructions.', 'Modifier le Markdown':'Edit Markdown', 'Aperçu du rendu':'Preview', 'Titre':'Heading',
   'Gras':'Bold', 'Italique':'Italic', 'Liste à puces':'Bulleted list', 'Liste numérotée':'Numbered list', 'Lien':'Link',
   'Citation':'Quote', 'Code en ligne':'Inline code', 'Séparateur':'Divider', 'Autres détails':'Other details', 'Lien de la recette':'Recipe link',
-  'Rendement':'Yield', 'Notes':'Notes', 'Enregistrer et planifier':'Save and schedule', 'Ajouter les ingrédients à l’épicerie':'Add ingredients to groceries',
+  'Rendement':'Yield', 'Portions':'Servings', 'Temps de préparation':'Prep time', 'Temps de cuisson':'Cook time',
+  'Notes':'Notes', 'Enregistrer et planifier':'Save and schedule', 'Ajouter les ingrédients à l’épicerie':'Add ingredients to groceries',
   'Ajouter à l’épicerie':'Add to groceries', 'Garde-manger':'Pantry', 'Autres':'Other', 'Fruits et légumes':'Produce', 'Poissonnerie':'Seafood',
-  'Tout sélectionner':'Select all', 'Tout désélectionner':'Clear all',
+  'Sélectionner tous les ingrédients':'Select all ingredients',
   'Viandes':'Meat', 'Produits laitiers':'Dairy', 'Recettes de la semaine':'This week’s recipes',
   'Aucune recette liée cette semaine.':'No linked recipes this week.', 'Ajouter un article':'Add item', 'Article':'Item', 'Modifier la quantité':'Edit quantity',
   'Enregistrer l’article':'Save item', 'Nouvelle section':'New section', 'Nom de la section':'Section name', 'Enregistrer la section':'Save section',
@@ -70,11 +54,34 @@ const english = {
 }
 
 const prefixes = {
-  'Ouvrir la recette · ':'Open recipe · ', 'Ouvrir la semaine du ':'Open week of ', 'Ouvrir ':'Open ', 'Lire ':'Read ',
+  'Ouvrir la recette · ':'Open recipe · ', 'Ouvrir ':'Open ', 'Lire ':'Read ',
   'Planifier ':'Schedule ', 'Déplacer le repas · ':'Move meal · ', 'Ajouter un repas le ':'Add a meal on ',
   'Remplacer ':'Replace ', 'Modifier la quantité de ':'Edit quantity of ', 'Modifier ':'Edit ', 'Retirer ':'Remove ',
   'Supprimer ':'Delete ', 'Détails de ':'Details for ', 'Cocher ':'Check ', 'Décocher ':'Uncheck ', 'Utiliser ':'Use ',
   'Ajouter (':'Add (', 'Enregistrement échoué. ':'Could not save. ', 'Impossible de charger le planificateur. ':'Could not load the planner. ',
+}
+
+const recipePrompts = {
+  'fr-CA': [
+    'Aide-moi à préparer une recette pour mon planificateur de repas À table. Attends que je fournisse un lien public, des photos ou le texte de la recette.',
+    'Utilise la recette fournie comme seule source. Conserve sa langue, ses quantités, ses unités et l’ordre des ingrédients et des étapes. Signale les éléments manquants ou illisibles sans les inventer.',
+    'Indique le nom de la recette séparément. Donne ensuite un seul bloc de code Markdown à copier dans le champ Markdown de Recettes → Nouvelle recette.',
+    'Au début du bloc, ajoute les sections ## Portions, ## Temps de préparation et ## Temps de cuisson. Écris chaque valeur sur la ligne sous son titre. Si la source donne un rendement plutôt qu’un nombre de portions, utilise le rendement sous ## Portions. Omet les sections dont la valeur est inconnue.',
+    'Dans ce bloc, utilise le titre ## Ingrédients, puis une ligne par ingrédient au format « - quantité | unité | ingrédient | préparation ». Laisse les champs absents vides en gardant les séparateurs. Pour les groupes d’ingrédients, utilise des sous-titres de niveau ###.',
+    'Termine le bloc par le titre ## Préparation et les étapes numérotées. Si le lien est inaccessible, demande-moi des captures d’écran ou le texte.',
+  ].join('\n\n'),
+  'en-CA': [
+    'Help me prepare a recipe for my At the Table meal planner. Wait for me to provide a public link, photos, or the recipe text.',
+    'Use the supplied recipe as your only source. Keep its language, quantities, units, and the order of the ingredients and steps. Flag missing or unreadable details without inventing them.',
+    'Give the recipe name separately. Then give one Markdown code block to copy into the Markdown field under Recipes → New recipe.',
+    'At the start of the block, add the sections ## Servings, ## Prep time, and ## Cook time. Put each value on the line below its heading. If the source gives a yield instead of a serving count, put it under ## Servings. Omit any section with an unknown value.',
+    'In that block, use the heading ## Ingredients, then one line per ingredient formatted as “- quantity | unit | ingredient | preparation”. Leave missing fields empty and keep their separators. Use ### subheadings for ingredient groups.',
+    'End the block with the heading ## Preparation and the numbered steps. If you cannot access the link, ask me for screenshots or the text.',
+  ].join('\n\n'),
+}
+
+export function recipePrompt(locale) {
+  return recipePrompts[locale] ?? recipePrompts['fr-CA']
 }
 
 export function translate(text, locale) {

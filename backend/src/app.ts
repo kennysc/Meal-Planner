@@ -8,12 +8,10 @@ import { prisma } from './prisma.js'
 import { ensureWeek, weekInclude, weekLabel } from './week.js'
 import { serializeMealEntry, serializeRecipe, serializeShoppingItem } from './serializers.js'
 import { plannerRouter } from './planner.js'
-import { recipeImportRouter } from './recipe-import.js'
 
 const app = express()
 
 if (process.env.NODE_ENV !== 'production') app.use(cors())
-app.use('/api/planner/recipe-import', recipeImportRouter)
 app.use(express.json({ limit: '512kb' }))
 app.use('/api/planner', plannerRouter)
 

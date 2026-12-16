@@ -2,7 +2,6 @@ import { MealStatus, MealType, Prisma, ShoppingSection } from '@prisma/client'
 import { Router } from 'express'
 import { z } from 'zod'
 import { orderedDays } from './constants.js'
-import { config } from './config.js'
 import { prisma } from './prisma.js'
 import { getWeekStart } from './week.js'
 
@@ -160,7 +159,6 @@ plannerRouter.get('/workspace', async (_request, response) => {
   ])
 
   response.json({
-    recipeImportEnabled: Boolean(config.geminiApiKey),
     recipes: recipes.map(recipe => ({
       id: recipe.id,
       name: recipe.name,

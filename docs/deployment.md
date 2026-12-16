@@ -22,10 +22,6 @@ Avant de reprendre une base existante, faites une sauvegarde. Conservez le même
 
 Saisissez le mot de passe PostgreSQL tel quel dans `.env`. Placez-le entre apostrophes s’il contient `$` pour que Compose lise le caractère littéralement. L’application encode le mot de passe lorsqu’elle construit l’URL de connexion à Prisma.
 
-Pour activer **Recettes → Importer une recette**, créez une [clé API dans Google AI Studio](https://aistudio.google.com/apikey) et ajoutez `GEMINI_API_KEY` au fichier `.env` du serveur. Recréez le conteneur de l’application pour charger la clé. L’importation envoie les photos ou le lien public à Gemini 3.8 Flash. Elle utilise le quota gratuit si le projet Gemini y est admissible. Google peut utiliser les données soumises au niveau gratuit pour améliorer ses produits. Consultez la [tarification de Gemini](https://aistudio.google.com/docs/pricing).
-
-Si votre proxy impose un délai de réponse, prévoyez au moins 120 secondes pour `POST /api/planner/recipe-import`. L’importation d’un lien accorde jusqu’à 110 secondes à Gemini.
-
 Pour remplacer l’ancien Compose à deux conteneurs applicatifs, arrêtez ses services `frontend` et `backend` avant de démarrer la production afin de libérer le port 3000. Gardez la base et son volume.
 
 ## Ajouter le planificateur à une pile Compose existante

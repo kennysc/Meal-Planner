@@ -1,5 +1,5 @@
-import { createSync, importRecipe, loadWorkspace, makeId } from './workspace.js'
-import { translate } from './i18n.js'
+import { createSync, loadWorkspace, makeId } from './workspace.js'
+import { recipePrompt, translate } from './i18n.js'
 
 export function mountPlanner(root) {
   const layout = root.querySelector('.combined-layout')
@@ -10,8 +10,6 @@ export function mountPlanner(root) {
   const lifecycle = new AbortController()
   const listen = (target,event,callback,options = {}) => target.addEventListener(event,callback,{...options,signal:lifecycle.signal})
   let sync
-  let recipeImportEnabled = false
-  let importRequest
   const view = { value: 'today' }
   const days = ['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche']
   const types = ['Déjeuner','Dîner','Souper']
@@ -37,16 +35,16 @@ export function mountPlanner(root) {
     note:'', newItem:'', groceryQuantity:'', picked:new Set(), grocery:null, checkedGroceriesOpen:false, draftMarkdown:null, previewMarkdown:false, checkedSteps:new Map(),
     language:'Français (Canada)', theme:'Système', accent:'Vert forêt', customAccent:'#6750a4',
   }
-  const priorPages = []
+  const pageMemory = new Map()
+  let activePage
   const cookingStorageKey = 'mealplanner:preparation'
-  const editorDraftFields = ['creating','draftMarkdown','draftIngredients','ingredientOverrides','recipeName','recipeUrl','recipeNotes','recipeYield','recipeChips','addingRecipeTag','recipeTagInput','recipeTypeInput','previewMarkdown','markdownSelection','reviewImport']
-  let activePage = {key:view.value,recipe:state.recipe}
+  const editorDraftFields = ['creating','draftMarkdown','draftIngredients','ingredientOverrides','recipeName','recipeUrl','recipeNotes','recipeYield','recipeChips','addingRecipeTag','recipeTagInput','recipeTypeInput','previewMarkdown','markdownSelection','markdownOptionsOpen']
   const accentColors = {'Vert forêt':'#365e43',Bleu:'#4475aa',Terracotta:'#b55c43'}
   const symbols = {
-    utensils:['restaurant','⋮'], 'calendar-days':['calendar_month','▦'], today:['today','◫'], history:['history','◷'],
+    utensils:['restaurant','⋮'], 'calendar-days':['calendar_month','▦'],
     'book-open':['book_2','▤'], 'shopping-basket':['shopping_basket','▱'], settings:['settings','⚙'],
     plus:['add','+'], printer:['print','⎙'], save:['save','💾'], pencil:['edit','✎'], info:['info','ⓘ'], more:['more_horiz','⋯'],
-    'arrow-left':['arrow_back','‹'], previous:['chevron_left','‹'], next:['chevron_right','›'], close:['close','×'], delete:['delete','⊖'],
+    previous:['chevron_left','‹'], next:['chevron_right','›'], close:['close','×'], delete:['delete','⊖'],
     retry:['refresh','↻'], favorite:['star','★'], archive:['archive','↓'],
     bold:['format_bold','𝐁'], italic:['format_italic','𝑰'], heading:['format_size','T'], bullets:['format_list_bulleted','☷'], 'list-ordered':['format_list_numbered','≡'],
     'file-text':['code','‹›'], quote:['format_quote','❞'], link:['link','↗'], rule:['horizontal_rule','―'], preview:['visibility','◉'], ingredientList:['playlist_add','≡⁺'],
@@ -73,8 +71,8 @@ export function mountPlanner(root) {
   const stack = content => `<div class="combined-stack">${content}</div>`
   const box = (content, color = '') => `<section class="combined-box ${color}">${content}</section>`
   const split = (a,b) => `<div class="combined-split">${a}${b}</div>`
-  const title = (label, note = '', { back = button('Page précédente','go-back',{icon:'arrow-left',plain:true,disabled:priorPages.length === 0}), context = '', save = '', add = '', literal = false } = {}) => `<div class="combined-title">
-    ${back ? `<div class="combined-title-back">${back}</div>` : ''}<div class="combined-title-text"><h2>${literal ? esc(label) : ui(label)}</h2>${note ? `<p class="combined-meta">${esc(note)}</p>` : ''}</div>
+  const title = (label, note = '', { subtitle = '', context = '', save = '', add = '', literal = false } = {}) => `<div class="combined-title">
+    <div class="combined-title-text"><h2>${literal ? esc(label) : ui(label)}</h2>${note ? `<p class="combined-meta">${esc(note)}</p>` : ''}${subtitle}</div>
     ${context || save || add ? `<div class="combined-page-actions">${context}${save ? `<span class="combined-action-slot" data-slot="save">${save}</span>` : ''}${add ? `<span class="combined-action-slot" data-slot="add">${add}</span>` : ''}</div>` : ''}
   </div>`
   const lines = content => `<div class="combined-lines">${content}</div>`
@@ -101,17 +99,9 @@ export function mountPlanner(root) {
     if (first.getUTCMonth() !== last.getUTCMonth()) return fmtDate.format(first) + ' – ' + fmtFullDate.format(last)
     return first.getUTCDate() + '–' + last.getUTCDate() + ' ' + fmtMonth.format(last)
   }
-  function weekNavigation(week,scope) {
-    const action = scope + '-week'
-    return `<div class="combined-week-navigation">
-      ${button('Semaine précédente',action + ':-7',{icon:'previous',plain:true})}
-      <p aria-live="polite">${ui('Semaine du')} ${esc(fmtDate.format(calendarDate(week)))}</p>
-      ${button('Semaine suivante',action + ':7',{icon:'next',plain:true})}
-    </div>`
-  }
-  function weekActions(week,scope) {
-    return button('Sélectionner une semaine','week-date:' + scope,{icon:'calendar-days',plain:true,popup:true}) +
-      (week === todayWeek() ? '' : button('Revenir à cette semaine','week-current:' + scope,{icon:'today',plain:true}))
+  function weekButton(week,scope) {
+    const label = t('Semaine du') + ' ' + fmtDate.format(calendarDate(week))
+    return button(label,'week-date:' + scope,{literal:true,plain:true,popup:true,extra:'combined-week-trigger'})
   }
 
   function monthStart(offset,shift = 0) {
@@ -129,16 +119,28 @@ export function mountPlanner(root) {
     const first = picker.month
     const last = monthStart(first,1) - 1
     const offset = first - startOfWeek(first)
-    const labels = days.map((_,index) => `<small>${dayName(index,first - offset).slice(0,3)}</small>`).join('')
-    const cells = Array.from({length:last - first + 1},(_,index) => {
-      const date = first + index
-      const selected = scheduling ? date === week + state.mealPlan.day : startOfWeek(date) === week
-      return button(calendarDate(date).getUTCDate(),'pick-week-date:' + date,{plain:true,pressed:selected,current:date === todayDate,hint:dayCaption(0,date)})
-    }).join('')
-    return `<dialog class="combined-ingredient-dialog" data-week-picker aria-label="Sélectionner une semaine">${stack(
+    const firstWeek = first - offset
+    const labels = days.map((_,index) => `<small>${dayName(index,firstWeek).slice(0,3)}</small>`).join('')
+    const rows = []
+    for (let start = firstWeek; start <= last; start += 7) {
+      const current = start === todayWeek()
+      const planned = days.some((_,index) => Object.values(mealsByDate.get(start + index) ?? {}).some(name))
+      const markers = [current && t('Semaine en cours'),planned && t('Repas planifiés')].filter(Boolean)
+      const cells = days.map((_,index) => {
+        const date = start + index
+        if (date < first || date > last) return '<span aria-hidden="true"></span>'
+        const selected = scheduling ? date === week + state.mealPlan.day : start === week
+        const hint = [dayCaption(0,date),...markers].join(' · ')
+        return button(calendarDate(date).getUTCDate(),'pick-week-date:' + date,{plain:true,pressed:selected,current:date === todayDate,hint})
+      }).join('')
+      rows.push(`<div class="combined-calendar-week ${current ? 'combined-calendar-current' : ''} ${planned ? 'combined-calendar-planned' : ''}">${cells}</div>`)
+    }
+    return `<dialog class="combined-ingredient-dialog" data-week-picker aria-label="${ui('Sélectionner une semaine')}">${stack(
       row(button('Fermer le calendrier','close-week-picker',{icon:'close',plain:true}) + heading('Calendrier')) +
       `<div class="combined-week-navigation">${button('Mois précédent','picker-month:-1',{icon:'previous',plain:true})}<p aria-live="polite">${esc(fmtMonth.format(calendarDate(first)))}</p>${button('Mois suivant','picker-month:1',{icon:'next',plain:true})}</div>` +
-      `<div class="combined-calendar">${labels}${'<span aria-hidden="true"></span>'.repeat(offset)}${cells}</div>`
+      `<div class="combined-calendar">${labels}${rows.join('')}</div>` +
+      `<div class="combined-calendar-legend combined-meta"><span class="combined-calendar-current">${ui('Semaine en cours')}</span><span class="combined-calendar-planned">${ui('Repas planifiés')}</span></div>` +
+      row(button('Revenir à cette semaine','week-current:' + picker.scope))
     )}</dialog>`
   }
   const name = meal => meal?.name || recipes[meal?.recipe]?.name || ''
@@ -178,7 +180,6 @@ export function mountPlanner(root) {
   }
 
   function hydrate(data) {
-    recipeImportEnabled = data.recipeImportEnabled === true
     const prefs = data.preferences
     const savedSettings = prefs.settings ?? {}
     for (const key of ['weekStartDay','language','theme','accent','customAccent']) {
@@ -260,8 +261,12 @@ export function mountPlanner(root) {
       if (lifecycle.signal.aborted) return
       hydrate(data)
       sync = createSync(snapshot(),snapshot,showSync,lifecycle.signal)
-      render()
-      revealPlannerDate(todayDate)
+      const page = window.history.state?.mealPlannerPage
+      if (page) restorePage(page)
+      else {
+        render()
+        revealPlannerDate(todayDate)
+      }
     } catch (error) {
       if (lifecycle.signal.aborted) return
       layout.innerHTML = '<p class="combined-loading" role="alert">' + ui('Impossible de charger le planificateur. ' + error.message) + '</p>' + button('Réessayer','retry-load',{icon:'retry',plain:true})
@@ -319,6 +324,11 @@ export function mountPlanner(root) {
   const unitAliases = { filets:'filet', têtes:'tête', tasses:'tasse', gousses:'gousse', tranches:'tranche', conserves:'conserve', cup:'tasse', cups:'tasse', tbsp:'c. à soupe', tsp:'c. à thé', 'c. à s.':'c. à soupe', 'c. à t.':'c. à thé' }
   const amountPattern = '[0-9]+(?:[.,/][0-9]+| +[0-9]+/[0-9]+| *[¼½¾⅓⅔⅛⅜⅝⅞])?|[¼½¾⅓⅔⅛⅜⅝⅞]'
   const preparationTitles = ['preparation','instructions','directions','etapes','methode','method']
+  const recipeDetailFields = [
+    {key:'portions',label:'Portions',headings:['portions','servings','rendement','yield']},
+    {key:'prepTime',label:'Temps de préparation',headings:['temps de preparation','prep time','preparation time']},
+    {key:'cookTime',label:'Temps de cuisson',headings:['temps de cuisson','cook time','cooking time']},
+  ]
 
   function splitIngredientQuantity(quantity) {
     const [, amount = '', rawUnit = ''] = quantity.match(new RegExp('^(' + amountPattern + ')\\s*(.*)$','u')) || ['',quantity,'']
@@ -359,16 +369,28 @@ export function mountPlanner(root) {
   function splitRecipeMarkdown(source) {
     const preparation = []
     const ingredients = []
+    const details = {}
     let inIngredients = false
     let ingredientLevel = 6
     let ingredientHeading = null
     let markdownGroup = null
+    let detail
     source.split(/\r?\n/).forEach((text,line) => {
       const heading = text.match(/^\s{0,3}(#{1,6})\s+(.+)$/)
       const headingText = heading?.[2].replace(/\s+#+\s*$/,'').trim()
       const label = normalize(headingText ?? text.trim())
       const startsPreparation = preparationTitles.includes(label)
-      if (['ingredients','ingredient list','liste des ingredients'].includes(label) && (heading || /^[*\s]*[\p{L} ][\p{L} *:\s]*$/u.test(text))) {
+      const colon = headingText?.indexOf(':') ?? -1
+      const fieldLabel = colon === -1 ? label : normalize(headingText.slice(0,colon))
+      const field = heading && (!inIngredients || heading[1].length <= ingredientLevel) &&
+        recipeDetailFields.find(({headings}) => headings.includes(fieldLabel))
+      if (field) {
+        inIngredients = false
+        detail = field.key
+        details[detail] ??= []
+        if (colon !== -1) details[detail].push(headingText.slice(colon + 1).trim())
+      } else if (['ingredients','ingredient list','liste des ingredients'].includes(label) && (heading || /^[*\s]*[\p{L} ][\p{L} *:\s]*$/u.test(text))) {
+        detail = undefined
         inIngredients = true
         ingredientLevel = heading?.[1].length ?? 6
         ingredientHeading ??= line
@@ -376,15 +398,19 @@ export function mountPlanner(root) {
       } else if (inIngredients && heading && heading[1].length > ingredientLevel && !startsPreparation) {
         markdownGroup = headingText.slice(0,250)
       } else if (heading || startsPreparation) {
+        detail = undefined
         inIngredients = false
         preparation.push(text)
       } else if (inIngredients) {
         if (text.trim() && !/^\s*(?:---+|[-*+•])\s*$/.test(text)) ingredients.push({...parseIngredientLine(text,line),markdownGroup})
+      } else if (detail) {
+        details[detail].push(text.trim())
       } else {
         preparation.push(text)
       }
     })
-    return {preparation:preparation.join('\n').trim(),ingredients,ingredientHeading}
+    return {preparation:preparation.join('\n').trim(),ingredients,ingredientHeading,
+      details:Object.fromEntries(Object.entries(details).map(([key,lines]) => [key,lines.filter(Boolean).join(' ')]))}
   }
 
   const editorMarkdown = () => state.draftMarkdown ?? (state.creating ? '' : currentRecipe().markdown)
@@ -487,7 +513,7 @@ export function mountPlanner(root) {
   }
 
   function today() {
-    const context = go('Semaines récentes','history',{icon:'history',plain:true}) + go('Imprimer / PDF','print',{icon:'printer'}) + weekActions(state.week,'planner')
+    const context = go('Imprimer / PDF','print',{icon:'printer'})
     const agenda = plan().map((meals,index) => {
       const current = isToday(index)
       const date = dayCaption(index)
@@ -504,8 +530,8 @@ export function mountPlanner(root) {
         ${cards}
       </section>`
     }).join('')
-    return title('Planificateur','',{context}) + stack(weekNavigation(state.week,'planner') +
-      `<div class="combined-agenda">${agenda}</div>`)
+    return title('Planificateur','',{context,subtitle:weekButton(state.week,'planner')}) +
+      `<div class="combined-agenda">${agenda}</div>`
   }
 
   function mealSources(day,week = state.week) {
@@ -525,7 +551,11 @@ export function mountPlanner(root) {
     const options = (label,field,items) => `<label>${ui(label)}<select data-plan-part="${field}" required>
       <option value="">${ui('Choisir…')}</option>${items.map(([id,name]) => `<option value="${esc(id)}" ${id === draft[field] ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>`
     const dayControl = schedulingRecipe
-      ? weekNavigation(draft.week,'schedule') + `<label>${ui('Jour')}<select data-plan-part="day">${days.map((_,day) => `<option value="${day}" ${day === draft.day ? 'selected' : ''}>${esc(dayCaption(day,draft.week))}</option>`).join('')}</select></label>`
+      ? `<div class="combined-week-navigation">
+          ${button('Semaine précédente','schedule-week:-7',{icon:'previous',plain:true})}
+          ${weekButton(draft.week,'schedule')}
+          ${button('Semaine suivante','schedule-week:7',{icon:'next',plain:true})}
+        </div><label>${ui('Jour')}<select data-plan-part="day">${days.map((_,day) => `<option value="${day}" ${day === draft.day ? 'selected' : ''}>${esc(dayCaption(day,draft.week))}</option>`).join('')}</select></label>`
       : meta(dayCaption(draft.day,draft.week))
     const occupied = schedulingRecipe && name(plan(draft.week)[draft.day][draft.type])
     const save = () => row(button('Enregistrer le repas','save-plan',{icon:'save',primary:true,extra:'combined-dialog-save',disabled:Boolean(occupied && !draft.replace)}),true)
@@ -539,7 +569,7 @@ export function mountPlanner(root) {
         (draft.showLeftovers ? options('Repas précédent','leftover',sources.map(({id,label}) => [id,label])) + save() : '')
     }
     const cancel = button('Annuler','close-plan',{icon:'close',plain:true})
-    const header = schedulingRecipe ? title('Planifier un repas','',{back:cancel,context:weekActions(draft.week,'schedule')}) : row(cancel + heading('Planifier un repas'))
+    const header = row(cancel + heading('Planifier un repas'))
     return `<dialog class="combined-ingredient-dialog" data-plan-popup aria-label="Planifier un repas">${stack(header +
       (schedulingRecipe ? meta(recipes[draft.recipe].name) : '') + dayControl +
       `<label>${ui('Type de repas')}<select data-plan-part="type">${available.map(type => `<option value="${esc(type)}" ${type === draft.type ? 'selected' : ''}>${ui(type)}</option>`).join('')}</select></label>` +
@@ -600,7 +630,10 @@ export function mountPlanner(root) {
     const filters = recipeTypeOptions.slice().sort((a,b) => a.localeCompare(b,'fr-CA'))
     const target = state.planTarget
     const planning = target ? dayCaption(target.day,target.week) + ' · ' + target.type : ''
-    return title('Recettes',planning,{context:button('Importer une recette','go:import'),add:button('Nouvelle recette','new-recipe',{icon:'plus',primary:true})}) + stack(
+    const chat = new URL('https://chatgpt.com/')
+    chat.searchParams.set('q',recipePrompt(locale()))
+    const chatLink = `<a class="combined-chat-link" href="${esc(chat.href)}" target="_blank" rel="noopener noreferrer">${ui('Ouvrir ChatGPT')}</a>`
+    return title('Recettes',planning,{context:chatLink,add:button('Nouvelle recette','new-recipe',{icon:'plus',primary:true})}) + stack(
       `<div class="combined-filters"><div class="combined-search">${input('Rechercher','query',state.query,'Nom, type ou ingrédient')}</div>` +
       dropdown('Type','typeFilter',['Tous les types',...filters],state.typeFilter) +
       dropdown('Trier par','sort',['Nom','Type','Dernière utilisation'],state.sort) + '</div>' +
@@ -608,19 +641,6 @@ export function mountPlanner(root) {
         input('Ingrédients','ingredientFilter',state.ingredientFilter,'Ex. poulet, citron') + dropdown('Correspondance','ingredientMode',['Un des ingrédients','Tous les ingrédients'],state.ingredientMode)) + '</details>' +
       `<div data-recipe-results aria-live="polite">${recipeRows()}</div>`
     )
-  }
-
-  function recipeImport() {
-    return title('Importer une recette') + box(recipeImportEnabled ?
-      `<form data-recipe-import>
-        <fieldset class="combined-import-fields combined-stack">
-          <label>${ui('Lien public de la recette')}<input name="url" type="url" inputmode="url" placeholder="https://…" maxlength="2048"></label>
-          <label>${ui('Ou ajoutez des photos de la recette')}<input name="photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple></label>
-          ${meta('Jusqu’à 6 photos. Les grandes photos sont réduites avant l’envoi à Google Gemini.')}
-          <button type="submit" class="combined-primary">${ui('Importer')}</button>
-        </fieldset>
-        <div data-import-status role="status"></div>
-      </form>` : meta('L’importation nécessite une clé Gemini configurée sur le serveur.'))
   }
 
   function stats(recipe) {
@@ -645,19 +665,29 @@ export function mountPlanner(root) {
     return `${quantity ? esc(quantity) + ' ' : ''}${esc(name)}${preparation ? `<div class="combined-meta">${esc(preparation)}</div>` : ''}`
   }
 
+  function recipeDetailsMarkup(details,yieldText) {
+    const entries = recipeDetailFields
+      .filter(({key}) => details[key])
+      .map(({key,label}) => [label,details[key]])
+    if (!details.portions && yieldText) entries.unshift(['Rendement',yieldText])
+    return entries.length ? `<dl class="combined-recipe-details">${entries.map(([label,value]) =>
+      `<div><dt class="combined-meta">${ui(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''
+  }
+
   function recipe() {
     const item = currentRecipe()
-    const ingredients = box(stack(item.ingredients.length ? row(heading('Ingrédients') + button('Ajouter les ingrédients à l’épicerie','start-pick',{icon:'plus',plain:true}),true) +
+    const parsed = splitRecipeMarkdown(item.markdown)
+    const ingredients = box(stack(item.ingredients.length ? row(heading('Ingrédients') + button('Ajouter les ingrédients à l’épicerie','start-pick',{icon:'ingredientList',plain:true}),true) +
       ingredientSections(item.ingredients.map(([label,amount,,,group,preparation]) => ({
         group,markup:`<li>${ingredientText(label,amount,preparation)}</li>`,
       }))) :
       heading('Ingrédients') + meta('Aucun ingrédient renseigné.')))
-    const instructions = box(stack(markdown(splitRecipeMarkdown(item.markdown).preparation,state.checkedSteps.get(state.recipe) ?? new Set()) || heading('Préparation') + meta('Aucune instruction renseignée.')))
+    const instructions = box(stack(markdown(parsed.preparation,state.checkedSteps.get(state.recipe) ?? new Set()) || heading('Préparation') + meta('Aucune instruction renseignée.')))
     const url = /^(https?):\/\/[^\s]+$/i.test(item.url) ? item.url : ''
-    return title(item.name,item.yield,{literal:true,
+    return title(item.name,'',{literal:true,
       context:button('Favori','favorite-recipe',{icon:'favorite',plain:true,pressed:item.favorite}) + button('Modifier','edit-recipe',{icon:'pencil',plain:true}) + button('Planifier ' + item.name,'schedule-recipe:' + state.recipe,{icon:'calendar-days',primary:true}),
     }) +
-      stack(recipeChips(item) + stats(item) + (item.notes ? note(item.notes) : '') + (url ? '<p><a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + ui('Recette originale') + '</a></p>' : '') + split(ingredients,instructions))
+      stack(recipeDetailsMarkup(parsed.details,item.yield) + recipeChips(item) + stats(item) + (item.notes ? note(item.notes) : '') + (url ? '<p><a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + ui('Recette originale') + '</a></p>' : '') + split(ingredients,instructions))
   }
 
   function draftRecipeChips() {
@@ -709,15 +739,19 @@ export function mountPlanner(root) {
     }
     const field = layout.querySelector('[data-field="draftMarkdown"]')
     let source = field.value
-    const {ingredientHeading} = splitRecipeMarkdown(source)
+    const {ingredientHeading,details} = splitRecipeMarkdown(source)
+    const ingredientsTitle = '## ' + t('Ingrédients')
+    const preparationTitle = '## ' + t('Préparation')
     const hasPreparation = source.split(/\r?\n/).some(line => preparationTitles.includes(normalize(line)))
     if (ingredientHeading === null) {
-      source = '## Ingrédients\n\n' + (hasPreparation ? '' : '## Préparation\n\n') + source.trimStart()
+      source = ingredientsTitle + '\n\n' + (hasPreparation ? '' : preparationTitle + '\n\n') + source.trimStart()
     } else if (!hasPreparation) {
-      source = source.trimEnd() + '\n\n## Préparation\n\n'
+      source = source.trimEnd() + '\n\n' + preparationTitle + '\n\n'
     }
+    source = recipeDetailFields.filter(({key}) => !Object.hasOwn(details,key))
+      .map(({label}) => '## ' + t(label) + '\n\n').join('') + source
     const lines = source.split(/\r?\n/)
-    const nextLine = (ingredientHeading ?? 0) + 1
+    const nextLine = splitRecipeMarkdown(source).ingredientHeading + 1
     const row = lines[nextLine]?.trim() === '' ? nextLine + 1 : nextLine
     if (!/^\s*-\s+\|\s*\|\s*(?:\|\s*)?$/.test(lines[row] ?? '')) lines.splice(row,0,'-  |  |  | ')
     const caret = lines.slice(0,row).join('\n').length + 3
@@ -751,23 +785,23 @@ export function mountPlanner(root) {
     const item = state.creating ? emptyRecipe('') : currentRecipe()
     const source = editorMarkdown()
     const showMarkdownOptions = Boolean(state.markdownOptionsOpen)
+    const parsed = state.previewMarkdown ? splitRecipeMarkdown(source) : null
     const writer = state.previewMarkdown
-      ? `<div class="combined-markdown-preview combined-stack" aria-label="Aperçu de la préparation">${markdown(splitRecipeMarkdown(source).preparation) || meta('Aucune instruction.')}</div>`
-      : `<label>Markdown<textarea class="combined-code" rows="8" data-field="draftMarkdown" aria-describedby="combined-ingredient-syntax">${esc(source)}</textarea><small id="combined-ingredient-syntax" class="combined-meta">${ui('Ingrédients')} · <code>${ui('quantité | unité | ingrédient | préparation facultative')}</code><br>${ui('Sous-section sous « ## Ingrédients »')} · <code>### Sauce</code></small></label>`
+      ? `<div class="combined-markdown-preview combined-stack" aria-label="${ui('Aperçu de la préparation')}">${recipeDetailsMarkup(parsed.details,state.recipeYield ?? item.yield)}${markdown(parsed.preparation) || meta('Aucune instruction.')}</div>`
+      : `<label>Markdown<textarea class="combined-code" rows="8" data-field="draftMarkdown" aria-describedby="combined-recipe-syntax">${esc(source)}</textarea><small id="combined-recipe-syntax" class="combined-meta">${ui('Ingrédients')} · <code>${ui('quantité | unité | ingrédient | préparation facultative')}</code><br>${ui('Sous-section sous « ## Ingrédients »')} · <code>### Sauce</code><br>${recipeDetailFields.map(({label}) => '<code>## ' + ui(label) + '</code>').join(' · ')}</small></label>`
     const formats = [['Titre','heading','heading'],['Gras','bold','bold'],['Italique','italic','italic'],['Liste à puces','bullets','bullets'],['Liste numérotée','numbered','list-ordered'],['Lien','link','link'],['Citation','quote','quote'],['Code en ligne','code','file-text'],['Séparateur','rule','rule']]
     const tools = showMarkdownOptions ? `<div class="combined-format-toolbar" role="group" aria-label="Mise en forme Markdown">${state.previewMarkdown ? '' : formats.map(([label,key,symbol]) =>
       button(label,'format:' + key,{icon:symbol,plain:true})).join('')}${button(state.previewMarkdown ? 'Modifier le Markdown' : 'Aperçu du rendu','toggle-markdown',{icon:state.previewMarkdown ? 'file-text' : 'preview',pressed:state.previewMarkdown,extra:'combined-preview-toggle'})}</div>` : ''
     const target = state.creating && state.planTarget
     const destination = target ? dayCaption(target.day,target.week) + ' · ' + target.type : ''
     const markdownOptions = button(showMarkdownOptions ? 'Masquer les options Markdown' : 'Afficher les options Markdown','toggle-markdown-options',{icon:'more',plain:true,pressed:showMarkdownOptions})
-    const template = button('Insérer le modèle Ingrédients et Préparation','insert-recipe-template',{icon:'ingredientList',plain:true})
+    const template = button('Insérer le modèle de recette','insert-recipe-template',{icon:'ingredientList',plain:true})
     const preparation = box(stack(row(heading('Préparation') + row(template + markdownOptions),true) + tools + writer))
     const ingredientPanel = box(stack(row(heading('Ingrédients') + button('Ajouter un ingrédient','add-ingredient',{icon:'plus',plain:true}),true) +
       `<div data-editor-ingredients>${ingredientListMarkup(source)}</div>`))
     return `<div class="combined-editor">${title(state.creating ? 'Nouvelle recette' : 'Modifier la recette',destination,{
       save:button(target ? 'Enregistrer et planifier' : 'Enregistrer','save-recipe',{icon:'save',primary:true}),
     }) + stack(
-      (state.reviewImport ? note('Vérifiez la recette importée avant de l’enregistrer.') : '') +
       input('Nom','recipeName',state.recipeName ?? item.name) + recipeChips(draftRecipeChips(),true) +
       (state.addingRecipeTag ? recipeTypePicker() : '') + split(preparation,ingredientPanel) +
       '<details><summary>' + ui('Autres détails') + '</summary>' + stack(input('Lien de la recette','recipeUrl',state.recipeUrl ?? item.url,'https://…') +
@@ -858,22 +892,11 @@ export function mountPlanner(root) {
   function picker() {
     const item = currentRecipe()
     const ingredients = item.ingredients.map(([label,quantity,pantry],index) => `<label class="combined-line combined-check-row"><input type="checkbox" data-pick="${index}" ${state.picked.has(index) ? 'checked' : ''}><span class="combined-fill">${esc(label)}${pantry ? meta('Garde-manger') : ''}</span><small class="combined-meta">${esc(quantity)}</small></label>`).join('')
-    const selection = row(
-      button('Tout sélectionner','pick-all',{disabled:state.picked.size === item.ingredients.length}) +
-      button('Tout désélectionner','pick-none',{disabled:state.picked.size === 0}),
-    )
+    const allSelected = state.picked.size === item.ingredients.length
+    const selection = `<label class="combined-line combined-check-row"><input type="checkbox" data-pick-all aria-label="${ui('Sélectionner tous les ingrédients')}" ${allSelected ? 'checked' : ''}></label>`
     return title('Ajouter à l’épicerie',item.name,{
-      add:button('Ajouter (' + state.picked.size + ')','finish-pick',{icon:'plus',primary:true,disabled:state.picked.size === 0}),
-    }) + stack(selection + lines(ingredients))
-  }
-
-  function history() {
-    const weeks = [todayWeek(),todayWeek() - 7,todayWeek() - 14]
-    return title('Semaines récentes') + lines(weeks.map(week => {
-      const label = range(week)
-      const highlight = [...new Set(plan(week).flatMap(meals => Object.values(meals).map(name)).filter(Boolean))].slice(0,2).join(' · ')
-      return tile('Ouvrir la semaine du ' + label,'week:' + week,label,highlight)
-    }).join(''))
+      add:button('Ajouter (' + state.picked.size + ')','finish-pick',{icon:'ingredientList',primary:true,disabled:state.picked.size === 0}),
+    }) + lines(selection + ingredients)
   }
 
   function settings() {
@@ -887,17 +910,17 @@ export function mountPlanner(root) {
     )
   }
 
-  const screens = { today, print:printView, library, import:recipeImport, recipe, editor, groceries, pick:picker, history, settings }
-  const navTrack = {today:'today',print:'today',history:'today',library:'library',import:'library',recipe:'library',editor:'library',groceries:'groceries',pick:'groceries'}
+  const screens = { today, print:printView, library, recipe, editor, groceries, pick:picker, settings }
+  const navTrack = {today:'today',print:'today',library:'library',recipe:'library',editor:'library',groceries:'groceries',pick:'groceries'}
 
   function applyAccent() {
     const colour = accentColors[state.accent] || state.customAccent
-    app.style.setProperty('--seed',colour)
+    document.documentElement.style.setProperty('--seed',colour)
   }
 
   function applyTheme() {
     const theme = {Clair:'light',Foncé:'dark'}[state.theme] ?? (systemDark.matches ? 'dark' : 'light')
-    app.dataset.theme = theme
+    document.documentElement.dataset.theme = theme
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme === 'dark' ? '#242424' : '#f6f6f6')
   }
 
@@ -936,6 +959,8 @@ export function mountPlanner(root) {
     <nav class="combined-nav" aria-label="${ui('Navigation principale')}">${[['Planifier','today','calendar-days'],['Recettes','library','book-open'],['Épicerie','groceries','shopping-basket']].map(([label,key,symbol]) =>
       button(label,key === 'today' ? 'open-planner' : 'go:' + key,{icon:symbol,plain:true,pressed:navTrack[active] === key})).join('')}</nav>`
     layout.querySelector('.combined-main').scrollTop = scrollTop ?? 0
+    const pickAll = layout.querySelector('[data-pick-all]')
+    if (pickAll) pickAll.indeterminate = state.picked.size > 0 && !pickAll.checked
     const ingredientDialog = layout.querySelector('[data-ingredient-popup]')
     const groceryDialog = layout.querySelector('[data-grocery-popup]')
     const planDialog = layout.querySelector('[data-plan-popup]')
@@ -959,38 +984,90 @@ export function mountPlanner(root) {
     sync?.schedule()
   }
 
-  function navigate(key,record = true) {
-    if (view.value === 'import') {
-      importRequest?.abort()
-      importRequest = undefined
-    }
-    if (record && (key !== activePage.key || (key === 'recipe' && state.recipe !== activePage.recipe))) {
-      const draft = activePage.key === 'editor' ? Object.fromEntries(editorDraftFields.map(field => [field,state[field]])) : undefined
-      priorPages.push({...activePage,draft,planTarget:state.planTarget})
-    }
-    activePage = {key,recipe:state.recipe}
+  function showPage(key) {
     view.value = key
-    if (key === 'editor') state.markdownOptionsOpen = false
     state.note = ''
     state.ingredientEdit = null
     state.groceryEditor = false
     state.pendingSectionItem = null
     state.mealPlan = null
     state.weekPicker = null
-    if (!['library','import','recipe','editor'].includes(key)) state.planTarget = null
+    if (!['library','recipe','editor'].includes(key)) state.planTarget = null
     render()
   }
 
-  function goBack() {
-    const page = priorPages.pop()
-    if (!page) return
-    state.recipe = page.recipe
-    state.planTarget = page.planTarget
-    if (page.draft) Object.assign(state,page.draft)
-    if (page.key === 'pick') selectIngredients()
-    navigate(page.key,false)
-    if (page.key === 'today') revealPlannerDate(state.week === todayWeek() ? todayDate : state.week)
+  function describePage(key,id) {
+    const planTarget = ['library','recipe','editor'].includes(key) ? state.planTarget : null
+    return {id,key,planTarget,week:state.week,recipeId:currentRecipe()?.id,creating:key === 'editor' && state.creating}
   }
+
+  function rememberPage() {
+    const {id,key} = activePage
+    const draft = key === 'editor' ? Object.fromEntries(editorDraftFields.map(field => [field,state[field]])) : undefined
+    const picked = key === 'pick' ? [...state.picked] : undefined
+    pageMemory.set(id,{draft,picked,scrollTop:layout.querySelector('.combined-main')?.scrollTop})
+  }
+
+  function armPageHistory(event) {
+    if (!event.isTrusted || activePage || !sync) return
+    // Safari can skip history entries added before the first user interaction.
+    const canLeave = window.history.state?.mealPlannerExit ?? (window.history.length > 1)
+    window.history.replaceState({...window.history.state,mealPlannerExit:canLeave},'')
+    activePage = describePage(view.value,makeId())
+    window.history.pushState({mealPlannerPage:activePage},'')
+  }
+
+  function navigate(key,record = true) {
+    if (activePage) {
+      const push = record && (key !== activePage.key || (key === 'recipe' && currentRecipe()?.id !== activePage.recipeId))
+      if (push) rememberPage()
+      else pageMemory.delete(activePage.id)
+      activePage = describePage(key,push ? makeId() : activePage.id)
+      if (push) window.history.pushState({mealPlannerPage:activePage},'')
+      else window.history.replaceState({mealPlannerPage:activePage},'')
+    }
+    showPage(key)
+  }
+
+  function restorePage(page) {
+    const memory = pageMemory.get(page.id)
+    const index = recipes.findIndex(item => item.id === page.recipeId)
+    const needsRecipe = ['recipe','pick'].includes(page.key) || (page.key === 'editor' && !page.creating)
+    let key = needsRecipe && index < 0 ? 'library' : page.key
+    if (key === 'pick' && !recipes[index].ingredients.length) key = 'recipe'
+    activePage = {...page,key}
+    if (index >= 0) state.recipe = index
+    setPlannerWeek(startOfWeek(page.week))
+    state.planTarget = page.planTarget
+    if (key === 'editor') {
+      resetEditor(page.creating)
+      if (memory?.draft) Object.assign(state,memory.draft)
+    }
+    if (key === 'pick') {
+      if (memory?.picked) state.picked = new Set(memory.picked.filter(index => index < currentRecipe().ingredients.length))
+      else selectIngredients()
+    }
+    showPage(key)
+    if (memory?.scrollTop !== undefined) layout.querySelector('.combined-main').scrollTop = memory.scrollTop
+    else if (key === 'today') revealPlannerDate(state.week === todayWeek() ? todayDate : state.week)
+  }
+
+  listen(root,'click',armPageHistory,{capture:true})
+  listen(root,'pointerup',armPageHistory,{capture:true})
+  listen(root,'touchend',armPageHistory,{capture:true,passive:true})
+  listen(root,'keydown',armPageHistory,{capture:true})
+  listen(window,'popstate',event => {
+    if (!sync || !activePage) return
+    const page = event.state?.mealPlannerPage
+    if (page?.id === activePage.id) return
+    if (page) {
+      rememberPage()
+      restorePage(page)
+    } else if (typeof event.state?.mealPlannerExit === 'boolean') {
+      if (event.state.mealPlannerExit && window.confirm(t('Quitter À table?'))) window.history.back()
+      else window.history.forward()
+    }
+  })
 
   function revealPlannerDate(date) {
     const section = layout.querySelector('[data-planner-date="' + date + '"]')
@@ -1053,60 +1130,6 @@ export function mountPlanner(root) {
     navigate('editor')
   }
 
-  async function submitRecipeImport(form) {
-    if (importRequest) return
-    const status = form.querySelector('[data-import-status]')
-    const url = form.elements.namedItem('url').value.trim()
-    const files = [...form.elements.namedItem('photos').files]
-    if (Boolean(url) === Boolean(files.length)) {
-      status.textContent = t('Choisissez un lien ou des photos.')
-      return
-    }
-    if (files.length > 6) {
-      status.textContent = t('Limite de 6 photos par importation.')
-      return
-    }
-    const errors = {
-      disabled:'L’importation nécessite une clé Gemini configurée sur le serveur.',
-      'invalid-source':'Utilisez un lien HTTP(S) public ou des images JPG, PNG, WebP, HEIC ou HEIF.',
-      'unreadable-url':'Gemini n’a pas pu lire ce lien. Essayez avec des captures d’écran.',
-      'no-recipe':'Aucune recette lisible n’a été trouvée.',
-      quota:'Le quota Gemini est atteint. Réessayez plus tard.',
-      access:'Gemini a refusé l’accès. Vérifiez la clé API et l’accès au modèle.',
-      'provider-request':'Gemini a rejeté la demande (erreur 400).',
-      'provider-busy':'Gemini est temporairement indisponible. Réessayez dans quelques minutes.',
-      timeout:'L’importation a pris trop de temps. Pour un lien, essayez avec des captures d’écran.',
-      'photos-too-large':'Les photos dépassent encore la limite d’envoi. Essayez des captures d’écran ou des fichiers JPG plus petits.',
-    }
-    const request = new AbortController()
-    importRequest = request
-    const fields = form.querySelector('fieldset')
-    fields.disabled = true
-    status.textContent = t(url ? 'Lecture de la recette… Cela peut prendre jusqu’à deux minutes.' : 'Préparation des photos et lecture de la recette…')
-    try {
-      const recipe = await importRecipe(url,files,request.signal)
-      if (request.signal.aborted) return
-      resetEditor(true)
-      state.recipeName = recipe.name
-      state.recipeYield = recipe.yield
-      state.recipeUrl = url
-      state.draftIngredients = recipe.ingredients.map(ingredient => ({
-        ...ingredient,group:ingredient.group || null,preparation:ingredient.preparation || null,
-      }))
-      state.draftMarkdown = recipe.steps.length
-        ? '## Préparation\n\n' + recipe.steps.map((step,index) => (index + 1) + '. ' + step.replace(/\s+/g,' ')).join('\n')
-        : ''
-      state.reviewImport = recipe.needsReview || recipes.some(item => item.name === recipe.name)
-      navigate('editor',false)
-      if (!state.reviewImport) saveCurrentRecipe()
-    } catch (error) {
-      if (!request.signal.aborted) status.textContent = t(errors[error.code] ?? 'L’importation a échoué. Réessayez.')
-    } finally {
-      fields.disabled = false
-      if (importRequest === request) importRequest = undefined
-    }
-  }
-
   function saveCurrentRecipe() {
     const recipeName = (state.recipeName ?? (state.creating ? '' : currentRecipe().name)).trim()
     if (!recipeName) { state.note = 'Saisissez un nom.'; return render() }
@@ -1143,6 +1166,11 @@ export function mountPlanner(root) {
         plan(week)[day][type] = {recipe:state.recipe}
         return openPlannerWeek(week,week + day,false)
       }
+    }
+    if (!state.creating && activePage?.key === 'editor') {
+      resetEditor(false)
+      sync?.schedule()
+      return window.history.back()
     }
     return navigate('recipe',false)
   }
@@ -1221,14 +1249,18 @@ export function mountPlanner(root) {
 
   function startHold(target,x,y,id) {
     if (held || target.closest('[data-act^="grocery:"]')) return
-    const source = target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal]')
+    const source = target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal],[data-act="week-date:planner"]')
     if (!source) return
-    const kind = source.dataset.holdMeal ? 'meal' : source.dataset.dragSection === undefined ? 'item' : 'section'
+    let kind = 'week'
+    if (source.dataset.holdMeal) kind = 'meal'
+    else if (source.dataset.groceryDrag !== undefined) kind = 'item'
+    else if (source.dataset.dragSection !== undefined) kind = 'section'
     const gesture = {id,kind,source,x,y,lastY:y,active:false,moved:false,target:null}
     held = gesture
     gesture.timer = setTimeout(() => {
       gesture.active = true
       suppressClickUntil = Date.now() + 350
+      if (kind === 'week') return
       root.dataset.dragKind = kind
       source.dataset.dragging = ''
       const zone = kind === 'item' && layout.querySelector('[data-drop-new]')
@@ -1262,7 +1294,7 @@ export function mountPlanner(root) {
   function moveHold(x,y,id,event) {
     const gesture = held
     if (!gesture || gesture.id !== id) return
-    if (!gesture.active) {
+    if (!gesture.active || gesture.kind === 'week') {
       if (Math.hypot(x - gesture.x,y - gesture.y) > 10) endHold(id)
       return
     }
@@ -1330,6 +1362,10 @@ export function mountPlanner(root) {
     if (!gesture.active) return
     suppressClickUntil = Date.now() + 350
     const moved = gesture.moved || (x !== undefined && Math.hypot(x - gesture.x,y - gesture.y) > 10)
+    if (gesture.kind === 'week') {
+      if (x !== undefined && !moved && gesture.source.isConnected) openPlannerWeek(todayWeek(),todayDate)
+      return
+    }
     const target = x === undefined || !moved ? null : dropTarget(gesture,x,y)
     const day = root.dataset.mealTargets === undefined ? null : (target?.node ?? gesture.source).closest('[data-planner-date]')
     const top = day?.getBoundingClientRect().top
@@ -1418,7 +1454,7 @@ export function mountPlanner(root) {
     for (const touch of Array.from(event.changedTouches)) endHold('touch:' + touch.identifier)
   })
   listen(root,'contextmenu',event => {
-    if (event.target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal]')) event.preventDefault()
+    if (event.target.closest('[data-grocery-drag],[data-drag-section],[data-hold-meal],[data-act="week-date:planner"]')) event.preventDefault()
   })
   listen(root,'keydown',event => {
     if (event.key === 'Escape' && held) endHold(held.id)
@@ -1452,10 +1488,13 @@ export function mountPlanner(root) {
     if (action === 'retry-sync') return void sync?.retry()
     if (action === 'print-week') return window.print()
     if (action === 'go') return navigate(value)
-    if (action === 'go-back') return goBack()
     if (action === 'open-planner') return openSelectedPlanner()
-    if (action === 'week-current' && value === 'planner') return openPlannerWeek(todayWeek(),todayDate)
     if (action === 'week-current') {
+      state.weekPicker = null
+      if (value === 'planner') {
+        openPlannerWeek(todayWeek(),todayDate)
+        return layout.querySelector('[data-act="week-date:planner"]')?.focus({preventScroll:true})
+      }
       chooseSchedulingWeek(todayWeek(),todayDate - todayWeek())
       return layout.querySelector('[data-act="week-date:schedule"]')?.focus()
     }
@@ -1476,20 +1515,18 @@ export function mountPlanner(root) {
       const date = Number(value)
       state.weekPicker = null
       const week = startOfWeek(date)
-      if (scope === 'planner') return openPlannerWeek(week,date)
+      if (scope === 'planner') {
+        openPlannerWeek(week,date)
+        return layout.querySelector('[data-act="week-date:planner"]')?.focus({preventScroll:true})
+      }
       chooseSchedulingWeek(week,date - week)
       layout.querySelector('[data-plan-part="day"]')?.focus()
       return
-    }
-    if (action === 'planner-week') {
-      openPlannerWeek(state.week + Number(value))
-      return layout.querySelector('[data-act="planner-week:' + value + '"]')?.focus()
     }
     if (action === 'schedule-week') {
       chooseSchedulingWeek(state.mealPlan.week + Number(value))
       return layout.querySelector('[data-act="schedule-week:' + value + '"]')?.focus()
     }
-    if (action === 'week') return openPlannerWeek(Number(value))
     if (action === 'plan-meal') {
       const day = Number(value)
       const type = ['Souper','Dîner','Déjeuner'].find(slot => !name(plan()[day][slot]))
@@ -1591,12 +1628,6 @@ export function mountPlanner(root) {
       selectIngredients()
       return navigate('pick')
     }
-    if (action === 'pick-all' || action === 'pick-none') {
-      const selectAll = action === 'pick-all'
-      state.picked = new Set(selectAll ? currentRecipe().ingredients.keys() : [])
-      render()
-      return layout.querySelector(selectAll ? '[data-act="pick-none"]' : '[data-act="pick-all"]')?.focus()
-    }
     if (action === 'finish-pick') {
       const list = groceryItems()
       for (const index of state.picked) {
@@ -1610,7 +1641,7 @@ export function mountPlanner(root) {
           rememberGrocery(item)
         }
       }
-      return navigate('groceries')
+      return navigate('groceries',false)
     }
     if (action === 'add-grocery') {
       state.groceryEditor = 'item'
@@ -1738,12 +1769,6 @@ export function mountPlanner(root) {
     render()
   })
 
-  listen(root,'submit',event => {
-    if (!event.target.matches('[data-recipe-import]')) return
-    event.preventDefault()
-    void submitRecipeImport(event.target)
-  })
-
   listen(root,'input', event => {
     const field = event.target.dataset.field
     const planPart = event.target.dataset.planPart
@@ -1820,6 +1845,12 @@ export function mountPlanner(root) {
       render()
       return
     }
+    if (target.dataset.pickAll !== undefined) {
+      state.picked = new Set(target.checked ? currentRecipe().ingredients.keys() : [])
+      render()
+      layout.querySelector('[data-pick-all]')?.focus({preventScroll:true})
+      return
+    }
     if (target.dataset.pick !== undefined) {
       const index = Number(target.dataset.pick)
       if (target.checked) state.picked.add(index)
@@ -1851,7 +1882,6 @@ export function mountPlanner(root) {
   void boot()
   return () => {
     lifecycle.abort()
-    importRequest?.abort()
     if (held) endHold(held.id)
     layout.replaceChildren()
   }
