@@ -147,10 +147,10 @@
 #mp-combined .combined-grocery-inline { padding:7px; background:var(--paper); }
 #mp-combined .combined-app .combined-ingredients { padding-inline-start:17px; }
 #mp-combined .combined-ingredient-section-title { margin:0 0 4px; font-size:1em; overflow-wrap:anywhere; }
+#mp-combined .combined-import-fields { min-width:0; margin:0; padding:0; border:0; }
 #mp-combined .combined-editor .combined-ingredients li + li { margin-block-start:0; }
 #mp-combined .combined-ingredient { display:flex; align-items:center; justify-content:space-between; gap:6px; }
 #mp-combined .combined-ingredient-name { min-width:0; overflow-wrap:anywhere; }
-#mp-combined .combined-ingredient-name > span { margin-inline-start:5px; white-space:nowrap; }
 #mp-combined .combined-app .combined-ingredient .combined-icon-button { flex:none; border-color:transparent; }
 #mp-combined .combined-ingredient-dialog {
   --dialog-inset: max(12px,env(safe-area-inset-top),env(safe-area-inset-bottom));

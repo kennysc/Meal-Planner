@@ -1,21 +1,42 @@
-const endpoint = (import.meta.env.VITE_API_URL ?? '') + '/api/planner/workspace'
+const plannerApi = (import.meta.env.VITE_API_URL ?? '') + '/api/planner'
 
 export function makeId() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID()
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function request(options) {
-  const response = await fetch(endpoint, { cache: 'no-store', ...options })
+async function request(options, path = '/workspace') {
+  const response = await fetch(plannerApi + path, { cache: 'no-store', ...options })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.message || `HTTP ${response.status}`)
+    throw Object.assign(new Error(body.message || `HTTP ${response.status}`), { code: body.code })
   }
   return response
 }
 
 export async function loadWorkspace(signal) {
   return (await request({ signal })).json()
+}
+
+export async function importRecipe(url, files, signal) {
+  const images = !url && await Promise.all(files.map(async file => {
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result.split(',')[1])
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(file)
+    })
+    const extension = file.name.split('.').at(-1).toLowerCase()
+    const mimeType = file.type.startsWith('image/') ? file.type :
+      {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',heic:'image/heic',heif:'image/heif'}[extension]
+    return {mimeType,data}
+  }))
+  return (await request({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(url ? {kind:'url',url} : {kind:'photos',images}),
+    signal,
+  }, '/recipe-import')).json()
 }
 
 function changed(before, after) {
