@@ -23,12 +23,19 @@ function changed(before, after) {
 }
 
 function difference(before, after) {
+  const deletedRecipes = new Set([...before.recipes.keys()].filter(id => !after.recipes.has(id)))
+  // The server clears linked meals and unlinks grocery items when it deletes a recipe.
+  const oldGroceries = deletedRecipes.size === 0 ? before.groceries : new Map([...before.groceries].map(([id,grocery]) => [
+    id, deletedRecipes.has(grocery.item.recipeId) ? {...grocery,item:{...grocery.item,recipeId:undefined}} : grocery,
+  ]))
   return {
-    recipes: changed(before.recipes, after.recipes).map(([, recipe]) => recipe),
+    recipes: changed(before.recipes, after.recipes).map(([id, recipe]) => ({...recipe,create:!before.recipes.has(id)})),
+    deletedRecipes: [...deletedRecipes],
     meals: changed(before.meals, after.meals).map(([, meal]) => meal).concat(
-      [...before.meals].filter(([key]) => !after.meals.has(key)).map(([, {date,type}]) => ({date,type,meal:null})),
+      [...before.meals].filter(([key, {meal}]) => !after.meals.has(key) && !deletedRecipes.has(meal.recipeId))
+        .map(([, {date,type}]) => ({date,type,meal:null})),
     ),
-    groceries: changed(before.groceries, after.groceries).map(([, item]) => item).concat(
+    groceries: changed(oldGroceries, after.groceries).map(([, item]) => item).concat(
       [...before.groceries].filter(([key]) => !after.groceries.has(key)).map(([, {id,week}]) => ({id,week,item:null})),
     ),
     preferences: changed(before.preferences, after.preferences).map(([key,value]) => ({key,value})),

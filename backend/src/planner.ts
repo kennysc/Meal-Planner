@@ -22,6 +22,7 @@ const label = z.string().trim().min(1).max(250)
 const dateKey = z.iso.date()
 const recipeInput = z.object({
   id,
+  create: z.boolean().optional(),
   name: label,
   url: z.string().max(2048),
   notes: z.string().max(20_000),
@@ -75,6 +76,7 @@ const preference = z.union([
 ])
 const mutation = z.object({
   recipes: z.array(recipeInput).max(100),
+  deletedRecipes: z.array(id).max(100).default([]),
   meals: z.array(mealInput).max(100),
   groceries: z.array(groceryInput).max(500),
   preferences: z.array(preference).max(1000),
@@ -120,7 +122,8 @@ async function saveRecipe(tx: Tx, input: RecipeInput) {
     isArchived: input.archived,
     types: [...new Set(input.types)],
   }
-  await tx.recipe.upsert({ where: { id: input.id }, create: { id: input.id, ...data }, update: data })
+  if (input.create === false) await tx.recipe.update({ where: { id: input.id }, data })
+  else await tx.recipe.upsert({ where: { id: input.id }, create: { id: input.id, ...data }, update: data })
 
   // Keep the legacy replacement semantics and commit both sets of links with the recipe.
   await tx.recipeTag.deleteMany({ where: { recipeId: input.id } })
@@ -140,6 +143,15 @@ async function saveRecipe(tx: Tx, input: RecipeInput) {
 async function canonicalWeek(tx: Tx, date: Date) {
   const startDate = getWeekStart(date)
   return tx.week.upsert({ where: { startDate }, create: { startDate }, update: {} })
+}
+
+const emptyMeal = { title: '', notes: '', recipeId: null, recipeUrl: null, isLeftover: false, status: MealStatus.PLANNED }
+
+async function deleteRecipes(tx: Tx, ids: string[]) {
+  // Prevent a new meal from linking to a recipe in between clearing its slots and deleting it.
+  await tx.$queryRaw`SELECT "id" FROM "Recipe" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`
+  await tx.mealEntry.updateMany({ where: { recipeId: { in: ids } }, data: emptyMeal })
+  await tx.recipe.deleteMany({ where: { id: { in: ids } } })
 }
 
 export const plannerRouter = Router()
@@ -211,10 +223,7 @@ plannerRouter.patch('/workspace', async (request, response) => {
       const week = await canonicalWeek(tx, day)
       const where = { weekId: week.id, dayOfWeek: weekday(day), mealType: type }
       if (!meal) {
-        await tx.mealEntry.updateMany({
-          where,
-          data: { title: '', notes: '', recipeId: null, recipeUrl: null, isLeftover: false, status: MealStatus.PLANNED },
-        })
+        await tx.mealEntry.updateMany({ where, data: emptyMeal })
         continue
       }
       const recipe = await tx.recipe.findUniqueOrThrow({ where: { id: meal.recipeId }, select: { name: true, url: true } })
@@ -253,6 +262,7 @@ plannerRouter.patch('/workspace', async (request, response) => {
     for (const { key, value } of changes.preferences) {
       await tx.plannerPreference.upsert({ where: { key }, create: { key, value }, update: { value } })
     }
+    if (changes.deletedRecipes.length) await deleteRecipes(tx, changes.deletedRecipes)
   }, { timeout: 30_000 })
   response.sendStatus(204)
 })

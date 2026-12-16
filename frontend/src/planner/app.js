@@ -630,7 +630,7 @@ export function mountPlanner(root) {
   function matches() {
     const ingredientQuery = state.ingredientFilter.split(',').map(term => term.trim()).filter(Boolean)
     return recipes.map((recipe,index) => ({recipe,index})).filter(({ recipe }) =>
-      !recipe.archived && (state.typeFilter === 'Tous les types' || recipe.types.includes(state.typeFilter)) &&
+      recipe.archived === Boolean(state.showArchivedRecipes) && (state.typeFilter === 'Tous les types' || recipe.types.includes(state.typeFilter)) &&
       (!state.tagFilter.trim() || recipe.tags.some(tag => fuzzy(state.tagFilter,tag))) &&
       (!ingredientQuery.length || ingredientQuery[state.ingredientMode === 'Tous les ingrédients' ? 'every' : 'some'](term => recipe.ingredients.some(([ingredient]) => fuzzy(term,ingredient)))) &&
       fuzzy(state.query, [recipe.name,...recipe.types,...recipe.tags,...recipe.ingredients.map(([item]) => item)].join(' '))
@@ -661,7 +661,8 @@ export function mountPlanner(root) {
       dropdown('Type','typeFilter',['Tous les types',...filters],state.typeFilter) +
       dropdown('Trier par','sort',['Nom','Type','Dernière utilisation'],state.sort) + '</div>' +
       '<details data-recipe-filters><summary>' + ui('Autres filtres') + '</summary>' + stack(input('Étiquette','tagFilter',state.tagFilter) +
-        input('Ingrédients','ingredientFilter',state.ingredientFilter,'Ex. poulet, citron') + dropdown('Correspondance','ingredientMode',['Un des ingrédients','Tous les ingrédients'],state.ingredientMode)) + '</details>' +
+        input('Ingrédients','ingredientFilter',state.ingredientFilter,'Ex. poulet, citron') + dropdown('Correspondance','ingredientMode',['Un des ingrédients','Tous les ingrédients'],state.ingredientMode) +
+        `<label class="combined-check-row"><input type="checkbox" data-archived-recipes ${state.showArchivedRecipes ? 'checked' : ''}>${ui('Afficher seulement les recettes archivées')}</label>`) + '</details>' +
       `<div data-recipe-results aria-live="polite">${recipeRows()}</div>`
     )
   }
@@ -837,8 +838,18 @@ export function mountPlanner(root) {
       '<details><summary>' + ui('Autres détails') + '</summary>' + stack(input('Lien de la recette','recipeUrl',state.recipeUrl ?? item.url,'https://…') +
         input('Rendement','recipeYield',state.recipeYield ?? item.yield,'4 portions') +
         '<label>' + ui('Notes') + '<textarea rows="2" data-field="recipeNotes">' + esc(state.recipeNotes ?? item.notes) + '</textarea></label>' +
-        (state.creating ? '' : row(button(item.archived ? 'Réactiver la recette' : 'Archiver la recette','archive-recipe',{icon:'archive',plain:true})))) + '</details>'
-    )}${ingredientPopup()}</div>`
+        (state.creating ? '' : row(button(item.archived ? 'Réactiver la recette' : 'Archiver la recette','archive-recipe',{icon:'archive',plain:true}) +
+          button('Supprimer définitivement la recette','delete-recipe',{plain:true})))) + '</details>'
+    )}${ingredientPopup()}${recipeReplacement()}</div>`
+  }
+
+  function recipeReplacement() {
+    if (!state.replacement) return ''
+    return `<dialog class="combined-ingredient-dialog" data-recipe-replacement aria-labelledby="combined-replacement-title">${stack(
+      `<h3 id="combined-replacement-title">${ui('Remplacer la recette existante?')}</h3>` +
+      `<p><strong>${esc(state.replacement.name)}</strong> · ${ui('Les repas planifiés utiliseront la nouvelle recette.')}</p>` +
+      row(button('Changer le nom','rename-recipe') + button('Remplacer la recette','replace-recipe',{primary:true}),true)
+    )}</dialog>`
   }
 
   function ingredientPopup() {
@@ -1017,6 +1028,7 @@ export function mountPlanner(root) {
     const groceryDialog = layout.querySelector('[data-grocery-popup]')
     const planDialog = layout.querySelector('[data-plan-popup]')
     const pickerDialog = layout.querySelector('[data-week-picker]')
+    const replacementDialog = layout.querySelector('[data-recipe-replacement]')
     if (ingredientDialog) {
       ingredientDialog.addEventListener('cancel',event => { event.preventDefault(); closeIngredient(state.ingredientEdit.index) })
       ingredientDialog.showModal()
@@ -1033,6 +1045,10 @@ export function mountPlanner(root) {
       pickerDialog.addEventListener('cancel',event => { event.preventDefault(); closeWeekPicker() })
       pickerDialog.showModal()
     }
+    if (replacementDialog) {
+      replacementDialog.addEventListener('cancel',event => { event.preventDefault(); renameRecipe() })
+      replacementDialog.showModal()
+    }
     sync?.schedule()
   }
 
@@ -1044,6 +1060,7 @@ export function mountPlanner(root) {
     state.pendingSectionItem = null
     state.mealPlan = null
     state.weekPicker = null
+    state.replacement = null
     if (!['library','recipe','editor'].includes(key)) state.planTarget = null
     render()
   }
@@ -1182,26 +1199,62 @@ export function mountPlanner(root) {
     navigate('editor')
   }
 
-  function saveCurrentRecipe() {
+  function renameRecipe() {
+    state.replacement = null
+    state.note = 'Une recette porte déjà ce nom. Choisissez un autre nom.'
+    render()
+    const field = layout.querySelector('[data-field="recipeName"]')
+    field?.focus()
+    field?.select()
+  }
+
+  function deleteCurrentRecipe() {
+    if (!window.confirm(t('Supprimer définitivement cette recette? Les repas liés seront retirés du planificateur.'))) return
+
+    const index = state.recipe
+    const id = currentRecipe().id
+    for (const entries of mealsByDate.values()) {
+      for (const [type,meal] of Object.entries(entries)) {
+        if (meal.recipe === index) delete entries[type]
+        else if (meal.recipe > index) meal.recipe--
+      }
+    }
+    for (const groceries of groceriesByWeek.values()) {
+      for (const item of groceries) if (item.recipeId === id) delete item.recipeId
+    }
+    state.checkedSteps.delete(index)
+    state.checkedSteps = new Map([...state.checkedSteps].map(([recipe,steps]) => [recipe > index ? recipe - 1 : recipe,steps]))
+    recipes.splice(index,1)
+    state.recipe = Math.min(index,Math.max(0,recipes.length - 1))
+    saveCookingChecklist()
+    navigate('library',false)
+  }
+
+  function saveCurrentRecipe(replaceId) {
     const source = editorMarkdown()
     const recipeName = editorRecipeName(source).trim()
     if (!recipeName) { state.note = 'Saisissez un nom.'; return render() }
-    if (recipes.some((recipe,index) => (state.creating || index !== state.recipe) && recipe.name === recipeName)) {
-      state.note = 'Une recette porte déjà ce nom.'
-      return render()
-    }
     const item = state.creating ? emptyRecipe(recipeName) : currentRecipe()
     const url = (state.recipeUrl ?? item.url).trim()
     if (url && !/^https?:\/\/[^\s]+$/i.test(url)) { state.note = 'Le lien doit commencer par https:// ou http://.'; return render() }
+    const duplicate = recipes.findIndex((recipe,index) => (state.creating || index !== state.recipe) && recipe.name === recipeName)
+    const existing = recipes[duplicate]
+    if (existing && !state.creating) return renameRecipe()
+    if (existing && existing.id !== replaceId) {
+      state.replacement = existing
+      return render()
+    }
+    const previous = existing ?? (state.creating ? null : item)
+    const index = existing ? duplicate : state.recipe
+    if (previous && splitRecipeMarkdown(previous.markdown).preparation !== splitRecipeMarkdown(source).preparation) {
+      state.checkedSteps.delete(index)
+      saveCookingChecklist()
+    }
     const ingredients = editorIngredients(source)
     item.name = recipeName
     item.url = url
     item.notes = state.recipeNotes ?? item.notes
     item.yield = state.recipeYield ?? item.yield
-    if (!state.creating && splitRecipeMarkdown(item.markdown).preparation !== splitRecipeMarkdown(source).preparation) {
-      state.checkedSteps.delete(state.recipe)
-      saveCookingChecklist()
-    }
     const title = markdownRecipeTitle(source)
     if (!title && state.creating) item.markdown = '# ' + recipeName + (source ? '\n\n' + source : '')
     else if (title && state.recipeName !== undefined && recipeName !== title.name) item.markdown = '# ' + recipeName + source.slice(title.end)
@@ -1214,8 +1267,15 @@ export function mountPlanner(root) {
     item.types = chips.types
     item.tags = chips.tags
     if (state.creating) {
-      state.recipe = recipes.length
-      recipes.push(item)
+      if (existing) {
+        item.id = existing.id
+        item.favorite = existing.favorite
+        recipes[duplicate] = item
+        state.recipe = duplicate
+      } else {
+        state.recipe = recipes.length
+        recipes.push(item)
+      }
       if (state.planTarget) {
         const {day,type,week} = state.planTarget
         plan(week)[day][type] = {recipe:state.recipe}
@@ -1597,6 +1657,7 @@ export function mountPlanner(root) {
       state.typeFilter = 'Tous les types'
       state.tagFilter = ''
       state.ingredientFilter = ''
+      state.showArchivedRecipes = false
       return navigate('library')
     }
     if (action === 'show-plan-leftovers') {
@@ -1649,6 +1710,9 @@ export function mountPlanner(root) {
       recipe.archived = !recipe.archived
       return navigate('library',false)
     }
+    if (action === 'delete-recipe') return deleteCurrentRecipe()
+    if (action === 'rename-recipe') return renameRecipe()
+    if (action === 'replace-recipe') return saveCurrentRecipe(state.replacement?.id)
     if (action === 'toggle-markdown-options') {
       state.markdownOptionsOpen = !state.markdownOptionsOpen
       render()
@@ -1852,6 +1916,11 @@ export function mountPlanner(root) {
 
   listen(root,'change', event => {
     const target = event.target
+    if (target.dataset.archivedRecipes !== undefined) {
+      state.showArchivedRecipes = target.checked
+      layout.querySelector('[data-recipe-results]').innerHTML = recipeRows()
+      return
+    }
     if (target.dataset.field === 'theme') {
       state.theme = target.value
       applyAppearance()
