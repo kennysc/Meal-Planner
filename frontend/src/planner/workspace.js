@@ -1,4 +1,8 @@
 const plannerApi = (import.meta.env.VITE_API_URL ?? '') + '/api/planner'
+const shoppingStorageKey = 'mealplanner:shopping:v1:' + plannerApi
+const workspaceCache = 'mealplanner-workspace-v1'
+const workspaceKey = '/.mealplanner/workspace?api=' + encodeURIComponent(plannerApi)
+let pendingCacheWrite = Promise.resolve()
 
 export function makeId() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID()
@@ -9,13 +13,46 @@ async function request(options) {
   const response = await fetch(plannerApi + '/workspace', { cache: 'no-store', ...options })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.message || `HTTP ${response.status}`)
+    throw Object.assign(new Error(body.message || `HTTP ${response.status}`), {status:response.status})
   }
   return response
 }
 
 export async function loadWorkspace(signal) {
   return (await request({ signal })).json()
+}
+
+export async function readOfflineCopy() {
+  let shopping
+  let workspace
+  try {
+    shopping = JSON.parse(localStorage.getItem(shoppingStorageKey) ?? 'null')
+  } catch { /* Storage can be unavailable. */ }
+  try {
+    const cache = await caches.open(workspaceCache)
+    workspace = await (await cache.match(workspaceKey))?.json()
+  } catch { /* Fall back to the smaller shopping copy. */ }
+  const valid = copy => Number.isFinite(copy?.savedAt) && copy.data?.preferences &&
+    [copy.data.recipes,copy.data.meals,copy.data.groceries].every(Array.isArray)
+  if (!valid(shopping)) shopping = null
+  if (!valid(workspace)) workspace = null
+  return workspace && (!shopping || workspace.savedAt >= shopping.savedAt) ? workspace : shopping ?? null
+}
+
+function saveOfflineCopy({recipes,meals,groceries,preferences}) {
+  const savedAt = Date.now()
+  const shopping = {recipes:[],meals:[],groceries:[...groceries.values()],
+    preferences:Object.fromEntries([...preferences].filter(([key]) => key === 'settings' || key === 'sections' || key.startsWith('order:')))}
+  try {
+    localStorage.setItem(shoppingStorageKey,JSON.stringify({savedAt,data:shopping,shoppingOnly:true}))
+  } catch { /* Keep the previous copy if the device cannot store this one. */ }
+
+  pendingCacheWrite = pendingCacheWrite.then(async () => {
+    const cache = await caches.open(workspaceCache)
+    const data = {...shopping,recipes:[...recipes.values()],meals:[...meals.values()],preferences:Object.fromEntries(preferences)}
+    await cache.put(workspaceKey,new Response(JSON.stringify({savedAt,data}),{headers:{'Content-Type':'application/json'}}))
+  }).catch(() => { /* The shopping copy is still available when storage is limited. */ })
+  return pendingCacheWrite
 }
 
 function changed(before, after) {
@@ -43,6 +80,7 @@ function difference(before, after) {
 }
 
 export function createSync(initial, snapshot, onStatus, signal) {
+  void saveOfflineCopy(initial)
   let committed = initial
   let saving = false
   let failed = false
@@ -58,6 +96,7 @@ export function createSync(initial, snapshot, onStatus, signal) {
     try {
       await request({ method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch), signal })
       committed = next
+      await saveOfflineCopy(committed)
       failed = false
       onStatus('saved')
     } catch (error) {

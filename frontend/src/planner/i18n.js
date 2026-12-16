@@ -48,6 +48,7 @@ const english = {
   'Langue':'Language', 'Apparence':'Appearance', 'Système':'System', 'Clair':'Light', 'Foncé':'Dark', 'Début de la semaine':'Start of week',
   'Couleur d’accent':'Accent colour', 'Couleur personnalisée':'Custom colour', 'Vert forêt':'Forest green', 'Bleu':'Blue', 'Terracotta':'Terracotta',
   'Annuler':'Cancel', 'Enregistrer':'Save', 'Chargement…':'Loading…', 'Enregistrement…':'Saving…', 'Réessayer':'Retry',
+  'Hors ligne · Copie en lecture seule':'Offline · Read-only copy', 'Dernière synchronisation':'Last synced', 'Semaine':'Week',
   'Préférences enregistrées.':'Preferences saved.', 'Saisissez un nom.':'Enter a name.',
   'Une recette porte déjà ce nom. Choisissez un autre nom.':'A recipe already has that name. Choose a different name.',
   'Remplacer la recette existante?':'Replace the existing recipe?', 'Remplacer la recette':'Replace recipe', 'Changer le nom':'Change name',
